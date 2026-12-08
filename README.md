@@ -95,6 +95,21 @@ Without configuration the plugin sees `REMOTE_ADDR`.  Behind Cloudflare that is 
 *Client-IP header* (`CF-Connecting-IP`): the header is believed **only** when the TCP peer is a trusted proxy, so it cannot be spoofed.  If your web server already restores the address
 (Apache `mod_remoteip`, nginx `realip`) leave both empty.
 
+### Identity binding (stolen or shared cookies)
+
+A pass is bound to the visitor who solved the challenge, so a cookie lifted from a browser (or shared between a fleet of workers) is worth less than a fresh solve:
+
+| Bound to | How | When it does not match | Default |
+|----------|-----|------------------------|---------|
+| User-Agent | SHA-256 of the UA (consistency check) | challenged again | on |
+| Network prefix | keyed HMAC tag of the /24 (IPv4) or /56 (IPv6); the cookie never contains an address | re-challenge **one tier higher**, never a ban; the new pass keeps the cookie id | `enforce` (`AB_BIND_IP`) |
+| TLS fingerprint | keyed tag of the stable JA4 segments (JA3 as a soft fallback); the raw fingerprint is never stored | re-challenge one tier higher; no fingerprint available = IP binding + a stricter per-cookie limit, never a failure | `monitor` (`AB_TLS_BIND`) |
+
+* A cookie that keeps *moving* (`AB_MAX_REBINDS`, default 4) is a shared cookie jar: the cookie id is **revoked** (reason `rebind-flood`) and everything holding it is forced to the hardest challenge.
+* **The TLS fingerprint needs a trusted source.** Behind Cloudflare enable *Add bot protection headers* (`cf-ja4`, `cf-ja3-hash`) and set *Trusted proxies*; plain nginx/Apache do not expose JA4 without a third-party module (see the core library's `docs/`).  Headers from any other peer are discarded, so a client cannot invent a fingerprint.
+* Roaming visitors (Wi-Fi to mobile data) solve once more when their network prefix changes (about a second at tier 1).  Assistive technology and LibreWolf are unaffected: nothing here depends on a canvas, a font or an extension.
+* **Cloudflare:** when the settings page is opened through Cloudflare without *Trusted proxies*, a notice offers one click to save Cloudflare's published ranges (bundled snapshot, `includes/cloudflare-ranges.txt`) and `CF-Connecting-IP`.  Compare the snapshot with <https://www.cloudflare.com/ips/>.  Also restrict your origin firewall to Cloudflare, otherwise a visitor can talk to the origin directly.
+
 ### Secrets
 
 `POW_SHIELD_SECRET` / `POW_SHIELD_SECRET_PREV` in `wp-config.php`, or *Rotate secret* in the settings (the previous secret stays valid for **one** rotation so passes keep working).

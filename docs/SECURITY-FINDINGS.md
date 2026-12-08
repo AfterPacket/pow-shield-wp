@@ -34,4 +34,24 @@ POST  /xmlrpc.php                  SKIPPED (no PoW)
 --- interim-login (maybe_challenge_login): returned without challenge => BYPASS
 ```
 
-Items 2-4 (identity binding, per-request PoW, behavioural detection) are new defences; their notes and the residual risks are appended as they land.
+## Item 2 - identity binding (new defence, not a finding)
+
+Stealing a valid pass cookie used to be enough to impersonate a visitor from anywhere.  Now the pass is bound to the User-Agent, the network prefix and (optionally) the TLS fingerprint; a mismatch costs one tier more work, never a ban, and a cookie that keeps moving between networks is revoked.
+
+| Claim | Test | Result |
+|-------|------|--------|
+| (c) another network prefix is re-challenged one tier higher | `GateWpTest :: (c)` | pass |
+| (d) a different TLS fingerprint (headless browser -> curl/sqlmap/nuclei) is re-challenged, stable JA4 segments do not trigger it, the tool can still solve | `IdentityWpTest :: (d)` | pass |
+| `monitor` logs only, `off` binds nothing | `IdentityWpTest :: TLS binding modes` | pass |
+| no fingerprint = stricter limit, never a failure | `IdentityWpTest :: no fingerprint available` | pass |
+| forged fingerprint headers (non-proxy peer, `AB_FP_TRUST=never`) never become a binding | `IdentityWpTest :: untrusted fingerprint sources` | pass |
+| JA3 is soft unless `AB_TLS_JA3_ENFORCE=1` | `IdentityWpTest :: JA3 fallback` | pass |
+| rebind escalation tier 1 -> 2 -> 3, shared cookie jar revoked (`rebind-flood`), the new pass inherits the cookie id, a revoked id is never inherited | `IdentityWpTest :: rebinding` | pass |
+| client-IP headers (`CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP`, `Forwarded`) are believed only from a trusted peer | `IdentityWpTest :: trusted proxies` | pass |
+| WordPress's `wp_magic_quotes()` slashes `$_SERVER` / `$_COOKIE`; the gate binds the real UA (mutation-checked: without `wp_unslash` the test fails) | `IdentityWpTest :: W11` | pass |
+| Cloudflare helper: warning only when `CF-Connecting-IP` arrives without trusted proxies; nonce + capability protected; saves the published ranges, never `0.0.0.0/0` | `IdentityWpTest :: Cloudflare` | pass |
+
+**Limits (honest).**  The TLS binding is only as good as its source: without Cloudflare's bot-protection headers (or a server module) there is nothing to compare and the plugin falls back to the network prefix.  Anything that can drive a real browser (or replay its
+exact TLS stack) keeps its own identity and simply solves its own challenge; binding makes *sharing and stealing* expensive, it does not make a determined, per-identity agent impossible.  Roaming users pay one extra solve per network change.
+
+Items 3-4 (per-request PoW, behavioural detection) are new defences; their notes and the residual risks are appended as they land.

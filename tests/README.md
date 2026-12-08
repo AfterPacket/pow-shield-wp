@@ -19,6 +19,8 @@ MariaDB on a throw-away data directory works well: `mariadb-install-db --datadir
 | (a) forged cookie rejected | `GateWpTest :: (a)` |
 | (b) token replay rejected | `GateWpTest :: (b)`, `SettingsStoreTest :: DB store atomicity ACROSS PROCESSES` |
 | (c) other IP prefix re-challenged | `GateWpTest :: (c)` |
+| (c)/(d) other network / other TLS fingerprint re-challenged | `GateWpTest :: (c)`, `IdentityWpTest :: (d)`, `rebinding`, `JA3 fallback`, `untrusted fingerprint sources` |
+| trusted proxies, UA binding under `wp_magic_quotes`, Cloudflare helper | `IdentityWpTest :: trusted proxies`, `W11`, `Cloudflare` |
 | (e) exemption bypass attempts stay gated | `GateWpTest :: F7 …` (3), exclusions test |
 | (i) human flow within the target time | `GateWpTest :: (i)` |
 | (j) solve time per tier | `JsSolverTest :: (j)` |

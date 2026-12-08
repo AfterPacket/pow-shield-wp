@@ -22,6 +22,7 @@ final class Pow_Shield_Admin
         add_action('admin_init', [__CLASS__, 'register_settings']);
         add_action('admin_post_pow_shield_rotate_secret', [__CLASS__, 'rotate_secret']);
         add_action('admin_post_pow_shield_enforce_all', [__CLASS__, 'enforce_all']);
+        add_action('admin_post_pow_shield_cloudflare', [__CLASS__, 'use_cloudflare']);
         add_action('admin_notices', [__CLASS__, 'notices']);
     }
 
@@ -67,6 +68,38 @@ final class Pow_Shield_Admin
         exit;
     }
 
+    /** @return list<string> the bundled Cloudflare ranges */
+    public static function cloudflare_ranges(): array
+    {
+        $out = [];
+        foreach (@file(POW_SHIELD_DIR . 'includes/cloudflare-ranges.txt', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $l) {
+            $l = trim($l);
+            if ($l !== '' && $l[0] !== '#') {
+                $out[] = $l;
+            }
+        }
+        return $out;
+    }
+
+    /** True when this (admin) request came through Cloudflare but no trusted proxy / client-IP header is configured. */
+    public static function cloudflare_unconfigured(): bool
+    {
+        return !empty($_SERVER['HTTP_CF_CONNECTING_IP'])
+            && Pow_Shield_Settings::effective('AB_TRUSTED_PROXIES') === ''
+            && Pow_Shield_Settings::effective('AB_REALIP_HEADER') === '';
+    }
+
+    public static function use_cloudflare(): void
+    {
+        check_admin_referer('pow_shield_cloudflare');
+        if (!current_user_can('manage_options')) {
+            wp_die('Unauthorized', 403);
+        }
+        Pow_Shield_Settings::update(['AB_TRUSTED_PROXIES' => implode(',', self::cloudflare_ranges()), 'AB_REALIP_HEADER' => 'CF-Connecting-IP']);
+        wp_safe_redirect(admin_url('options-general.php?page=pow-shield&cloudflare=1'));
+        exit;
+    }
+
     public static function notices(): void
     {
         if (!current_user_can('manage_options')) {
@@ -74,6 +107,11 @@ final class Pow_Shield_Admin
         }
         if (Pow_Shield_Settings::weak_constant_secret()) {
             echo '<div class="notice notice-error"><p><strong>PoW Shield:</strong> the <code>POW_SHIELD_SECRET</code> constant in <code>wp-config.php</code> is too weak (a signing secret needs at least 256 bits: <code>openssl rand -base64 48</code>) and is being <strong>ignored</strong>; a generated secret from the database is used instead.</p></div>';
+        }
+        if (self::cloudflare_unconfigured()) {
+            echo '<div class="notice notice-warning"><p><strong>PoW Shield:</strong> this request came through Cloudflare, but no trusted proxies are configured.  Every visitor behind the same Cloudflare edge address is treated as <em>one client</em> (shared rate limits, shared risk).</p>'
+                . '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><p><input type="hidden" name="action" value="pow_shield_cloudflare">' . wp_nonce_field('pow_shield_cloudflare', '_wpnonce', true, false)
+                . '<button type="submit" class="button button-secondary">Use Cloudflare\'s ranges and the CF-Connecting-IP header</button></p></form></div>';
         }
         $n = get_option('pow_shield_upgrade_notice');
         $screen = function_exists('get_current_screen') ? get_current_screen() : null;
@@ -140,6 +178,9 @@ final class Pow_Shield_Admin
 
           <?php if (isset($_GET['rotated'])) : ?>
             <div class="notice notice-success is-dismissible"><p><strong>Secret rotated.</strong> The previous secret stays valid for one rotation so existing passes keep working until they expire.</p></div>
+          <?php endif; ?>
+          <?php if (isset($_GET['cloudflare'])) : ?>
+            <div class="notice notice-success is-dismissible"><p><strong>Cloudflare ranges saved.</strong> The <code>CF-Connecting-IP</code> header is now believed only from those ranges.  Also firewall your origin to Cloudflare so nobody can bypass it.</p></div>
           <?php endif; ?>
           <?php if (isset($_GET['enforced'])) : ?>
             <div class="notice notice-success is-dismissible"><p><strong>All gate classes are now enforced.</strong></p></div>

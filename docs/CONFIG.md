@@ -23,5 +23,20 @@ Computed (no UI; override with constants): `AB_VERIFY_URL` (`admin-ajax.php?acti
 (`.example.com` for the site's own host or its `www.` variant, else host-only), `AB_COOKIE_SECURE` (https detection incl. `X-Forwarded-Proto` / `CF-Visitor`), `AB_CSP_ORIGINS` (the home URL's origin), `AB_LOG_DIR`
 (`wp-content/pow-shield-logs-<hash>`).
 
-Identity binding, sensitive actions and behavioural detection settings are documented with their features (sections *Identity binding*, *Sensitive actions*, *Behavioural detection* of the settings page and of the core
+### Identity binding and trusted proxies
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `AB_BIND_IP` | enforce | network-prefix binding (`off|monitor|enforce`); mismatch = one tier higher |
+| `AB_BIND_V4_BITS` / `AB_BIND_V6_BITS` | 24 / 56 | prefix lengths |
+| `AB_TLS_BIND` | monitor | TLS-fingerprint binding (JA4 stable segments, JA3 soft) |
+| `AB_TLS_FP_HEADER_JA4` / `_JA3` | `CF-JA4` / `CF-JA3-Hash` | header names that carry the fingerprint (Cloudflare) |
+| `AB_FP_TRUST` | proxy-list | `proxy-list` (only from trusted proxies), `always` (your server strips inbound copies and the origin is reachable only through the proxy), `never` |
+| `AB_TLS_JA3_ENFORCE` | 0 | treat JA3 mismatches as hard |
+| `AB_TRUSTED_PROXIES` | none | CIDR list; forwarded client-IP headers are believed **only** from these peers (Cloudflare button in the settings) |
+| `AB_REALIP_HEADER` | none | e.g. `CF-Connecting-IP`; ignored unless the peer is trusted |
+| `AB_MAX_REBINDS` | 4 | rebinds before the cookie id is revoked |
+| `AB_STRICT_RATE_PCT` | 50 | per-cookie limit (percent) when a bound fingerprint cannot be checked |
+
+Sensitive actions and behavioural detection settings are documented with their features (sections *Identity binding*, *Sensitive actions*, *Behavioural detection* of the settings page and of the core
 library's `docs/CONFIG.md`).

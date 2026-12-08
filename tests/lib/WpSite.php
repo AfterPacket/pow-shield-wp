@@ -105,6 +105,7 @@ final class WpEnv
         copy($root . '/tests/site/wp-router.php', $dst . '/wp-router.php');
         copy($root . '/tests/site/install.php', $dst . '/pow-test-install.php');
         copy($root . '/tests/site/eval.php', $dst . '/pow-test-eval.php');
+        copy($root . '/tests/site/echo.php', $dst . '/pow-test-echo.php');
         return self::$core = $dst;
     }
 
@@ -245,7 +246,7 @@ final class WpSite
         $this->env = array_merge(getenv(), [
             'WPT_DB' => $this->db, 'WPT_DB_USER' => WpEnv::dbUser(), 'WPT_DB_PASS' => WpEnv::dbPass(),
             'WPT_DB_HOST' => WpEnv::dbHost() . ':' . WpEnv::dbPort(), 'WPT_URL' => $this->url,
-            'WPT_CONSTANTS' => (string)json_encode(array_merge($base, array_map(static fn($v) => is_bool($v) ? ($v ? '1' : '0') : (string)$v, $constants))),
+            'WPT_CONSTANTS' => (string)json_encode(array_filter(array_merge($base, array_map(static fn($v) => $v === null ? null : (is_bool($v) ? ($v ? '1' : '0') : (string)$v), $constants)), static fn($v) => $v !== null)),
             'WPT_DEBUG_LOG' => $this->dir . '/debug.log',
             'WPT_OPTIONS' => (string)json_encode($options),
         ]);

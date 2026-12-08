@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/).  No version is tagged o
 
 ## [2.0.0-dev] - Unreleased (branch `dev`)
 
+### Item 2 - Identity binding
+
+#### Added
+- Pass cookie and challenge tokens are bound to the User-Agent, the network prefix and (optionally) the TLS fingerprint (JA4 stable segments, JA3 soft fallback); mismatches re-challenge one tier higher, keep the cookie id, and a cookie that keeps moving is revoked (`rebind-flood`).
+- Settings page: *Identity binding and trusted proxies* section; Cloudflare notice with a one-click, nonce- and capability-protected setup of the published Cloudflare ranges and `CF-Connecting-IP` (`includes/cloudflare-ranges.txt`).
+- Tests: `IdentityWpTest` (9 tests on a real WordPress), `tests/site/echo.php` (what plugins see after `wp_magic_quotes()`).
+
 ### Item 1 - Foundation (findings F7 and W1-W9, see `docs/SECURITY-FINDINGS.md`)
 
 #### Added
