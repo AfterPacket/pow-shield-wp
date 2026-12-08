@@ -1,0 +1,25 @@
+# Tests
+
+Plain PHP CLI, no Composer.  The integration suite builds a **real WordPress** for every scenario: WordPress core (a shared copy), a database cloned from a once-installed template, the plugin from this repository, served by
+`php -S 127.0.0.1:<port>`.  Everything is loopback only: `tests/lib/Loopback.php` refuses any other host, and the test site has `WP_HTTP_BLOCK_EXTERNAL` on (WordPress cannot reach the internet).
+
+```bash
+export AB_TEST_WP_DIR=/path/to/wordpress               # extracted wordpress.org/latest.zip
+export AB_TEST_DB_HOST=127.0.0.1 AB_TEST_DB_PORT=3306 AB_TEST_DB_USER=root AB_TEST_DB_PASS=    # a MariaDB/MySQL on loopback
+php tests/run.php                                       # everything
+php tests/run.php --suite=unit                          # no WordPress needed
+php tests/run.php --suite=integration --filter=F7
+```
+
+Requirements: PHP 8.0+ with `mysqli` (and `curl`, `mbstring`, `openssl` for WordPress), optionally `node` (runs the real `assets/js/solver.js`).  Missing pieces make the affected tests **skip**.
+MariaDB on a throw-away data directory works well: `mariadb-install-db --datadir=...; mariadbd --datadir=... --port=33061 --bind-address=127.0.0.1`.
+
+| Area | Tests |
+|------|-------|
+| (a) forged cookie rejected | `GateWpTest :: (a)` |
+| (b) token replay rejected | `GateWpTest :: (b)`, `SettingsStoreTest :: DB store atomicity ACROSS PROCESSES` |
+| (c) other IP prefix re-challenged | `GateWpTest :: (c)` |
+| (e) exemption bypass attempts stay gated | `GateWpTest :: F7 …` (3), exclusions test |
+| (i) human flow within the target time | `GateWpTest :: (i)` |
+| (j) solve time per tier | `JsSolverTest :: (j)` |
+| settings, secrets, migration, store, uninstall | `SettingsStoreTest`, `AdminTest` |

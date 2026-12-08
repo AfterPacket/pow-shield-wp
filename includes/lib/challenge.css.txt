@@ -1,0 +1,132 @@
+    :root{
+      color-scheme: dark;
+      --bg:#070a14;
+      --card:rgba(255,255,255,.06);
+      --border:rgba(255,255,255,.12);
+      --text:#e8eefc;
+      --muted:rgba(232,238,252,.72);
+      --danger:#fca5a5;
+      --ok:#86efac;
+      --grad:linear-gradient(90deg,#60a5fa,#a78bfa,#fb7185);
+    }
+    html,body{height:100%}
+    body{
+      margin:0;
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;
+      background:
+        radial-gradient(1200px 800px at 20% 15%, rgba(168,85,247,.18), transparent 60%),
+        radial-gradient(1000px 700px at 80% 30%, rgba(59,130,246,.14), transparent 65%),
+        var(--bg);
+      color:var(--text);
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      padding:20px;
+      -webkit-font-smoothing:antialiased;
+      text-rendering:geometricPrecision;
+    }
+    .wrap{width:min(860px,100%)}
+    .card{
+      background:var(--card);
+      border:1px solid var(--border);
+      border-radius:18px;
+      padding:16px;
+      box-shadow:0 18px 55px rgba(0,0,0,.35);
+      overflow:hidden;
+    }
+    .hero{display:flex;flex-direction:column;gap:14px;align-items:center;text-align:center}
+    .meme{
+      width:100%;
+      border-radius:16px;
+      overflow:hidden;
+      border:1px solid rgba(255,255,255,.10);
+      background:rgba(0,0,0,.28);
+      aspect-ratio:16/9;
+      max-height:380px;
+    }
+    .meme img{
+      display:block;
+      width:100%;
+      height:100%;
+      object-fit:contain;
+      object-position:center;
+      background:rgba(0,0,0,.15);
+    }
+    .title{font-weight:950;letter-spacing:.01em;font-size:20px;margin-top:4px}
+    .sub{color:var(--muted);font-size:14px;line-height:1.45;max-width:60ch}
+    .bar{
+      width:min(560px,100%);
+      height:10px;border-radius:999px;
+      background:rgba(255,255,255,.10);
+      overflow:hidden;border:1px solid rgba(255,255,255,.10);
+      margin-top:6px;
+    }
+    .bar>div{height:100%;width:0%;background:var(--grad);transition:width .12s ease}
+    .row{
+      width:min(560px,100%);
+      display:flex;align-items:center;justify-content:space-between;gap:10px;
+      margin-top:10px;flex-wrap:wrap;
+    }
+    .chip{
+      font-size:12px;color:rgba(255,255,255,.80);
+      background:rgba(255,255,255,.06);
+      border:1px solid rgba(255,255,255,.10);
+      border-radius:999px;padding:6px 10px;
+      font-weight:800;letter-spacing:.08em;text-transform:uppercase;
+    }
+    .muted{color:var(--muted);font-size:13px}
+    .danger{color:var(--danger);font-size:13px}
+    .ok{color:var(--ok);font-size:13px}
+    button{
+      appearance:none;
+      border:1px solid rgba(255,255,255,.15);
+      background:rgba(255,255,255,.08);
+      color:#fff;font-weight:900;
+      border-radius:12px;padding:10px 14px;cursor:pointer
+    }
+    button:active{transform:scale(.99)}
+    button:focus-visible{outline:2px solid rgba(168,85,247,.85);outline-offset:2px}
+    .actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:10px}
+    .diag{
+      width:min(560px,100%);
+      text-align:left;
+      font-family:ui-monospace,Menlo,Consolas,monospace;
+      font-size:12px;
+      background:rgba(0,0,0,.30);
+      border:1px solid rgba(255,255,255,.10);
+      border-radius:14px;
+      padding:10px;
+      color:rgba(232,238,252,.82);
+      display:none;
+      overflow:auto;
+      max-height:220px;
+    }
+    .pow-footer{margin-top:14px;display:flex;justify-content:center}
+    .pow-credit{
+      display:inline-flex;align-items:center;gap:10px;
+      padding:10px 12px;border-radius:999px;
+      background:rgba(255,255,255,.06);
+      border:1px solid rgba(255,255,255,.12);
+      box-shadow:0 12px 40px rgba(0,0,0,.25);
+      backdrop-filter:blur(10px);
+      -webkit-backdrop-filter:blur(10px);
+      max-width:100%;
+    }
+    .pow-credit .mark{width:18px;height:18px;flex:0 0 auto}
+    .pow-credit .txt{font-size:12px;color:rgba(232,238,252,.78);white-space:nowrap}
+    .pow-credit a{color:rgba(147,197,253,.92);text-decoration:none;font-weight:900}
+    .pow-credit a:hover{text-decoration:underline}
+    @media (max-width:420px){.pow-credit .txt{font-size:11px;white-space:normal}}
+    @media (prefers-reduced-motion: reduce){.bar>div{transition:none}}
+    .pow-credit .gifmark{
+  width: 50px;
+  height: 52px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+ 
+  object-fit: cover;
+}
+@media (max-width:420px){
+  .pow-credit .gifmark{ width: 20px; height: 20px; }
+}
+  

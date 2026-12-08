@@ -1,0 +1,7 @@
+# Library / extension code of the gate: never requestable over HTTP.
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Deny from all
+</IfModule>

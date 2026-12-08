@@ -1,23 +1,35 @@
-# ⚡ PoW Shield — WordPress Plugin
+# ⚡ PoW Shield — WordPress plugin
 
-A lightweight **Proof-of-Work gateway** for WordPress. Stops bots, scrapers, and abusive traffic dead in their tracks — no CAPTCHAs, no third-party services, no privacy trade-offs.
+[![Version](https://img.shields.io/badge/version-2.0.0--dev-orange.svg)](CHANGELOG.md)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPLv3-green.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
+[![WordPress 5.9+](https://img.shields.io/badge/wordpress-5.9+-blue.svg)](https://wordpress.org/)
+[![PHP 8+](https://img.shields.io/badge/php-8.0+-blue.svg)](https://www.php.net/)
 
-Every new visitor's browser silently solves a small SHA-256 puzzle. Humans pass in seconds. Bots burn CPU trying to keep up.
+A **Proof-of-Work gateway** for WordPress: no CAPTCHA, no third-party services, no tracking.  Every visitor's browser silently solves a small SHA-256 puzzle once; the
+plugin verifies the resulting signed cookie in PHP on **every** request, and sensitive actions (login, registration, password reset, comments, search) can require
+fresh work per request.  It works at the PHP level with **Apache or nginx** (no server configuration needed).
+
+**Version:** 2.0.0-dev (see [`VERSION`](VERSION) and [`CHANGELOG.md`](CHANGELOG.md)).  The security logic is the bundled
+[pow-shield-php](https://github.com/AfterPacket/pow-shield-php) core library (`includes/lib`, token format `v3`); this plugin decides *which* requests are gated and connects
+the library to WordPress.
+
+> **Honest limits.** A PoW gate raises the *cost* of automation; it cannot prove a visitor is human.  An agent that drives a real browser (or anything that can compute
+> SHA-256) can still pass — once per identity, at a price that grows with suspicion.  What 2.0 does: break the *cheap* paths (solve once and reuse everywhere, forged or shared
+> cookies, REST/XML-RPC/POST bypasses), make machine behaviour visible, revoke it fast.  See [`docs/SECURITY-FINDINGS.md`](docs/SECURITY-FINDINGS.md).
 
 ---
 
-## Features
+## What's new in 2.0 (security rewrite)
 
-- **No CAPTCHA** — invisible to real users, painful for bots
-- **No third-party services** — everything runs on your server
-- **Adaptive difficulty** — automatically increases for IPs showing bot-like behaviour
-- **Mobile & privacy browser aware** — lower difficulty for mobile UAs and LibreWolf/privacy browsers
-- **Signed tokens & cookies** — HMAC-SHA256, not guessable or replayable
-- **www / non-www safe** — works correctly regardless of domain configuration or reverse proxy setup
-- **Caching plugin compatible** — defines `DONOTCACHEPAGE` and related constants so challenge pages are never cached
-- **Cloudflare compatible** — correct `Cache-Control`, `CDN-Cache-Control`, and scheme detection via `HTTP_X_FORWARDED_PROTO` / `HTTP_CF_VISITOR`
-- **ModSecurity / WAF friendly** — no unusual request patterns
-- **Zero dependencies** — pure PHP 8, no Composer, no npm
+- **Authoritative verification in PHP** on every gated request (HMAC-SHA-256 cookie `abp=v3.<payload>.<mac>`, HKDF sub-keys per purpose, `typ`/`alg` tags, no asymmetric crypto)
+- **Single-use challenge tokens** bound to the visitor's network prefix and User-Agent; the pass carries a random 128-bit id → per-cookie rate limit and server-side revocation
+- **Exemptions are decided on the canonical path** (decoded once, `//` collapsed, dot segments resolved, case-folded, whole-segment match) — never by a substring of the URL.
+  The 1.x bypasses are gone: `/?x=/wp-json/`, `?interim-login=1`, blanket exemption of REST, admin-ajax, XML-RPC and every non-GET request.  **XML-RPC is opt-in.**
+- **Atomic, bounded state**: persistent object cache, APCu, or a dedicated table with a primary key (`INSERT IGNORE` / `LAST_INSERT_ID` counters) — not one transient per key
+- A weak `POW_SHIELD_SECRET` in `wp-config.php` is **ignored** (and flagged), never used and never an outage; secrets are always ≥ 256 bits
+- Fixed: open redirect via `/\host`, UA-controlled difficulty discount, per-IP state behind Cloudflare, cookie domain taken from the Host header
+- Schema-driven settings page; every setting is also an `AB_*` constant for `wp-config.php`
+- Challenge page: nonce-based CSP (no `unsafe-inline`), Web Worker solver, version in the footer, `DONOTCACHE*` + CDN `no-store` headers
 
 ---
 
@@ -25,209 +37,109 @@ Every new visitor's browser silently solves a small SHA-256 puzzle. Humans pass 
 
 | | |
 |---|---|
-| WordPress | 5.9 or later |
+| WordPress | 5.9 or later (tested on 7.1) |
 | PHP | 8.0 or later |
-| Pretty Permalinks | Recommended (REST API works without them too) |
-
----
+| Database | MySQL 5.7+ / MariaDB 10.3+ (for the state table; a persistent object cache or APCu is used instead when present) |
+| Web server | Apache or nginx (any server that runs WordPress) |
 
 ## Installation
 
-1. Download or clone this repository into your `wp-content/plugins/` directory:
+1. Copy this directory to `wp-content/plugins/pow-shield/` (or upload the zip) and activate **PoW Shield** under *Plugins*.
+2. Activation creates a 256-bit secret, the state table and sensible defaults.  The gate is live immediately.
+3. Optional but recommended: put the secret in `wp-config.php` (`openssl rand -base64 48`) — weak or placeholder values are ignored:
+   ```php
+   define( 'POW_SHIELD_SECRET', 'output-of-openssl-rand-base64-48' );
    ```
-   wp-content/plugins/pow-shield-wordpress/
-   ```
-2. In your WordPress admin go to **Plugins → Installed Plugins** and activate **PoW Shield**.
-3. That's it — the challenge is live immediately on all front-end pages.
+4. Behind Cloudflare or another proxy: see [Real client IP](#real-client-ip-cloudflare--proxies).
+
+**Upgrading from 1.x?** Read [`docs/MIGRATION.md`](docs/MIGRATION.md).  The new coverage (POST, REST, admin-ajax, XML-RPC, wp-admin) starts in **monitor** mode on upgraded sites, so nothing breaks silently;
+review the decision log, then press *Switch every gate class to enforce* in the settings.
 
 ---
+
+## What is gated
+
+| Class | Requests | Default | Notes |
+|-------|----------|---------|-------|
+| `pages` | front-end GET/HEAD (404s, search, archives) | enforce | feeds (`is_feed()`), `robots.txt`, favicon, embeds are exempt — decided by WordPress's own query parsing |
+| `login` | `/wp-login.php` (GET and POST, registration, password reset) | enforce | no `interim-login` bypass |
+| `post` | POST/PUT/DELETE to any other URL | enforce | form posts, comment posts, plugin endpoints |
+| `rest` | the REST API, `?rest_route=` | enforce | exempt machine clients with *Excluded paths* (e.g. `/wp-json/jetpack`) |
+| `ajax` | `admin-ajax.php`, `admin-post.php` | enforce | PoW Shield's own actions are always reachable |
+| `xmlrpc` | `/xmlrpc.php` | enforce | **opt-in** exemption: *Allow XML-RPC* |
+| `admin` | anonymous `wp-admin/` visits | enforce | |
+
+Always exempt: **logged-in users**, `wp-cron.php` (exact path), WP-CLI, the operator's *Excluded paths* (whole-segment prefixes on the canonical path; the query string is never inspected).
+Each class can be `off | monitor | enforce`.  `monitor` evaluates and logs the decision but never changes the response.
+
+```
+visitor (no pass) ──► init (priority 0): login / xmlrpc / REST / admin-ajax / admin / any non-GET ─┐
+                  └─► template_redirect (priority 1): front-end pages ────────────────────────────┤
+                                                                                                   ▼
+                          PowGate (core library): HMAC-verified pass cookie → revocation → network/TLS binding → per-cookie rate limit
+                                 ├─ ok  → WordPress continues
+                                 └─ no  → challenge page (browser) / 403 {"error":"pow-required"} (REST, AJAX, scripts)
+challenge page → Web Worker solves SHA-256(token.counter) → admin-ajax.php?action=pow_shield_verify → single-use token consumed → pass cookie
+```
 
 ## Settings
 
-Navigate to **Settings → PoW Shield** in your WordPress admin.
+*Settings → PoW Shield* (generated from one schema; every field is also an `AB_*` constant for `wp-config.php`, e.g. `define('AB_BITS_T0', 18);`, which locks the field).
+Sections: **General** (what is gated, exclusions, XML-RPC opt-in), **Pass cookie and difficulty**, **Identity binding and trusted proxies**, **Sensitive actions**,
+**Behavioural detection**, **Logging, store and display**.  Reference: [`docs/CONFIG.md`](docs/CONFIG.md).  Difficulty tiers: 18 / 20 / 22 / 24 leading zero bits (hard cap 24); a mobile or LibreWolf
+User-Agent only lowers the difficulty at tiers 0–1 (the UA is attacker controlled).
 
-### General
+### Real client IP (Cloudflare / proxies)
 
-| Setting | Default | Description |
-|---|---|---|
-| Enable PoW Shield | On | Gates all front-end GET/HEAD requests |
-| Cookie TTL | 21600 s (6 h) | How long the pass cookie is valid before re-challenging |
+Without configuration the plugin sees `REMOTE_ADDR`.  Behind Cloudflare that is the **edge** address, shared by many visitors.  Set *Trusted proxies* (Cloudflare's published ranges) and
+*Client-IP header* (`CF-Connecting-IP`): the header is believed **only** when the TCP peer is a trusted proxy, so it cannot be spoofed.  If your web server already restores the address
+(Apache `mod_remoteip`, nginx `realip`) leave both empty.
 
-### Difficulty
+### Secrets
 
-Difficulty is measured in **leading zero bits** required in the SHA-256 hash. Each extra bit doubles the expected work.
+`POW_SHIELD_SECRET` / `POW_SHIELD_SECRET_PREV` in `wp-config.php`, or *Rotate secret* in the settings (the previous secret stays valid for **one** rotation so passes keep working).
+Tokens and cookies use HMAC-SHA-256 with HKDF sub-keys; nothing asymmetric is used anywhere.
 
-| Setting | Default | Range |
-|---|---|---|
-| Desktop | 20 | 16 – 24 |
-| Mobile UA | 18 | 14 – 22 |
-| Privacy browsers (LibreWolf etc.) | 16 | 12 – 20 |
+### Decision log
 
-The adaptive tier system automatically overrides these values upward for IPs with a high risk score.
+JSON Lines in `wp-content/pow-shield-logs-<hash>/` (unguessable name, `.htaccess` deny): `ts`, `ev`, `why` (reason code), `ipp`/`cidh` (HMAC hashes with a **daily-rotating** key), canonical path.
+No raw IPs, User-Agents, cookies, query strings or usernames; 7 days retention (`AB_LOG_RETENTION_DAYS`).  Reason codes: `no-cookie`, `cookie-sig|typ|alg|expired|legacy`, `ipb-mismatch`, `revoked`, `cid-rate`, …
 
-### Excluded Paths
+## Caching plugins and CDNs
 
-One path fragment per line. Any request whose URI contains a listed string skips the challenge entirely.
-
-The following are **always skipped automatically** and do not need to be listed:
-
-- `/wp-admin/` and `admin-ajax.php`
-- `/wp-login.php`
-- `/wp-cron.php`
-- `/xmlrpc.php`
-- REST API (`/wp-json/` or your custom REST prefix)
-- RSS / Atom feeds
-- All non-GET/HEAD methods (POST, PUT, DELETE, etc.)
-
----
-
-## How It Works
-
-```
-1. Visitor hits your site (no abp cookie)
-        ↓
-2. Plugin renders a standalone challenge page
-        ↓
-3. Browser JS solves a SHA-256 proof-of-work puzzle
-        ↓
-4. Solution is POSTed to /wp-json/pow-shield/v1/verify
-        ↓
-5. Server verifies the solution and issues a signed abp cookie
-        ↓
-6. Visitor is redirected to the original URL and passes through instantly
-   on all subsequent requests until the cookie expires
-```
-
-### Adaptive Tier System
-
-The plugin tracks each IP's behaviour and assigns a risk score:
-
-| Trigger | Score |
-|---|---|
-| > 30 requests in 60 s | +20 |
-| > 80 requests in 60 s | +35 |
-| ≥ 3 failed verifications | +25 |
-| ≥ 10 failed verifications | +45 |
-| Probing bot paths (`.env`, `phpMyAdmin`, `.git`, etc.) | +25 |
-| Previously trusted (passed PoW) | −40 |
-
-| Score | Tier | Difficulty |
-|---|---|---|
-| 0 – 19 | 0 (Normal) | 18 bits |
-| 20 – 49 | 1 (Elevated) | 20 bits |
-| 50 – 79 | 2 (High) | 22 bits |
-| 80 – 100 | 3 (Critical) | 24 bits |
-
-State is stored in **APCu** when available, falling back to **WordPress transients**.
-
----
-
-## Advanced Configuration
-
-### Defining the secret in `wp-config.php` (recommended for production)
-
-By default the plugin generates and stores a random secret in the database on activation. For production you can pin it in `wp-config.php` instead — the database option is ignored while the constant exists:
-
-```php
-define( 'POW_SHIELD_SECRET', 'your-64-char-random-hex-string-here' );
-```
-
-To support graceful secret rotation without immediately invalidating all existing cookies, you can also define a previous secret:
-
-```php
-define( 'POW_SHIELD_SECRET',      'new-secret-here' );
-define( 'POW_SHIELD_SECRET_PREV', 'old-secret-here' );
-```
-
-Both secrets are tried when validating tokens and cookies. `_PREV` is only ever used for validation, never for issuing new tokens.
-
-### Rotating the secret via the admin UI
-
-Go to **Settings → PoW Shield → Rotate Secret**. The current secret is automatically moved to `pow_shield_secret_prev` so existing valid cookies continue to work until they expire naturally.
-
----
-
-## Caching Plugin Compatibility
-
-The plugin defines the following constants before rendering the challenge page so that caching plugins skip it:
-
-| Constant | Respected by |
-|---|---|
-| `DONOTCACHEPAGE` | SpeedyCache, WP Super Cache, W3 Total Cache, WP Rocket, LiteSpeed Cache |
-| `DONOTCACHEDB` | W3 Total Cache |
-| `DONOTMINIFY` | W3 Total Cache, WP Rocket |
-| `DONOTCDN` | LiteSpeed Cache |
-
-> **Important:** If your caching plugin already has a cached copy of a challenge page from before this plugin was installed or updated, clear its cache once manually. After that, the constants handle it going forward.
-
----
-
-## Cloudflare Compatibility
-
-The plugin is fully compatible with Cloudflare in **default caching mode** (Cloudflare does not cache HTML by default — only static assets).
-
-The challenge response includes:
-
-```
-Cache-Control: no-store, no-cache, must-revalidate, max-age=0
-CDN-Cache-Control: no-store
-Cloudflare-CDN-Cache-Control: no-store
-Surrogate-Control: no-store
-Vary: Cookie
-```
-
-> **If you use a "Cache Everything" Page Rule or Cache Rule**, add an exception to bypass cache when the `abp` cookie is absent, otherwise Cloudflare may serve cached real pages to unverified visitors.
-
-The plugin detects HTTPS correctly behind Cloudflare via `HTTP_X_FORWARDED_PROTO` and `HTTP_CF_VISITOR`, so no extra server configuration is needed.
-
----
+The challenge defines `DONOTCACHEPAGE`, `DONOTCACHEDB`, `DONOTMINIFY`, `DONOTCDN` and sends `Cache-Control: no-store`, `CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control`, `Surrogate-Control`, `Vary: Cookie`.
+Page caches that serve HTML **before WordPress loads** (advanced-cache.php, CDN "cache everything") hand cached pages to visitors without a pass; exclude pages for visitors without the `abp` cookie, or
+accept that cached pages are public.  Clear page caches once after upgrading.
 
 ## Troubleshooting
 
-### Challenge keeps re-appearing after passing
+- **Challenge keeps coming back** — cookies blocked; the site is served on a host name that differs from WordPress's `home` (www vs non-www is handled: the pass uses `.example.com` when the request host is the home host or its `www.` variant); a page cache stores the challenge.
+- **403 `pow-required` on a REST/AJAX call that worked before** — it is gated now.  Visitors with a pass are fine; exempt machine clients with *Excluded paths* or put the class in monitor first.
+- **Jetpack / WordPress mobile app / pingbacks** — tick *Allow XML-RPC* (exact `/xmlrpc.php` only) and exempt `/wp-json/jetpack`.
+- **Everything is gated for logged-in admins?** — it is not: logged-in users are never gated.  If you see the challenge while logged in, the cookie did not arrive (SameSite/Secure on a mixed http/https site).
+- **Weak secret warning** — the `POW_SHIELD_SECRET` constant is shorter than 256 bits or looks like a placeholder; it is ignored until you fix it.
 
-Your WordPress `siteurl`/`home` uses a different `www` prefix than the URL visitors actually land on (e.g. WordPress is `www.example.com` but Cloudflare or a server redirect serves `example.com`). The plugin handles this automatically since v1.0.3 by building the verify URL from `HTTP_HOST` and setting the cookie on the root domain (`.example.com`). Make sure you are running v1.0.3 or later.
+## Tests
 
-### "Verify returned 404 — rest_no_route"
+A **real WordPress** per scenario (WordPress core + MariaDB/MySQL + this plugin, served by `php -S`, loopback only; WordPress cannot reach the internet from the test site):
 
-The REST API POST is being converted to a GET by a server redirect (www ↔ non-www). Fixed in v1.0.3 by using `HTTP_HOST` for the verify URL so no cross-origin redirect occurs.
+```bash
+export AB_TEST_WP_DIR=/path/to/wordpress            # extracted wordpress.org/latest.zip
+export AB_TEST_DB_HOST=127.0.0.1 AB_TEST_DB_PORT=3306 AB_TEST_DB_USER=root AB_TEST_DB_PASS=
+php tests/run.php                                    # unit + integration
+php tests/run.php --suite=unit                       # no WordPress needed
+php tests/run.php --filter=F7                        # only tests whose name contains "F7"
+php scripts/set-version.php --check                  # version consistency
+```
+See [`tests/README.md`](tests/README.md).  Missing pieces make the integration tests **skip**, never fail.
 
-### "Network error reaching verify endpoint"
+## Documentation
 
-Usually a Content Security Policy mismatch — the verify URL's origin doesn't match the page origin. Fixed in v1.0.2+ by including `home_url()`'s host in the CSP `connect-src` directive alongside `'self'`.
-
-### Challenge page has no progress and fails instantly
-
-Check the browser console (F12). Since v1.0.2 the error message is specific:
-- **"Network error"** → CSP or mixed-content block. Check that your WordPress URL scheme matches what visitors see.
-- **"Verify returned 4xx"** → The error body is logged to the console. Check for a firewall or security plugin blocking the REST endpoint.
-
----
-
-## Changelog
-
-### 1.0.3
-- Fixed www/non-www re-challenge loop: verify URL now built from `HTTP_HOST` instead of `home_url()`
-- Fixed `rest_no_route` 404: changed JS fetch `redirect` from `follow` to `error` to prevent POST→GET conversion on redirects
-- Fixed cookie domain: now set to root domain (`.example.com`) so it is valid for both www and non-www
-
-### 1.0.2
-- Fixed CSP blocking verify fetch when WordPress `home_url` host differs from the request host
-- Added `CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control`, `Surrogate-Control`, and `Vary: Cookie` headers
-- Improved JS error messages — now shows specific HTTP status codes and logs to console
-
-### 1.0.1
-- Added `DONOTCACHEPAGE`, `DONOTCACHEDB`, `DONOTMINIFY`, `DONOTCDN` constants to prevent caching plugins from storing the challenge page
-
-### 1.0.0
-- Initial release
-
----
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/MIGRATION.md`](docs/MIGRATION.md) · [`docs/SECURITY-FINDINGS.md`](docs/SECURITY-FINDINGS.md) ·
+[`CHANGELOG.md`](CHANGELOG.md) · core library docs: [pow-shield-php](https://github.com/AfterPacket/pow-shield-php)
 
 ## License
 
 GPL-3.0-or-later — see [LICENSE](https://www.gnu.org/licenses/gpl-3.0.html).
-
----
 
 *PoW Shield — Created by [AfterPacket](https://github.com/AfterPacket)*

@@ -1,204 +1,208 @@
 <?php
 declare(strict_types=1);
 
-if ( ! defined( 'ABSPATH' ) ) exit;
+if (!defined('ABSPATH')) {
+    exit;
+}
 
 /**
- * WordPress admin settings page for PoW Shield.
+ * Settings → PoW Shield.  The form is generated from Pow_Shield_Settings::schema(), so every library setting has exactly one
+ * definition (label, help, type, default, limits).
  */
-class Pow_Shield_Admin {
+final class Pow_Shield_Admin
+{
+    private const GROUP = 'pow_shield_settings_group';
 
-    public static function init(): void {
-        if ( ! is_admin() ) return;
-
-        add_action( 'admin_menu',                                         [ __CLASS__, 'add_menu'            ] );
-        add_action( 'admin_init',                                         [ __CLASS__, 'register_settings'   ] );
-        add_action( 'admin_post_pow_shield_regenerate_secret',            [ __CLASS__, 'regenerate_secret'   ] );
-    }
-
-    public static function add_menu(): void {
-        add_options_page(
-            'PoW Shield Settings',
-            'PoW Shield',
-            'manage_options',
-            'pow-shield',
-            [ __CLASS__, 'render_settings_page' ]
-        );
-    }
-
-    public static function register_settings(): void {
-        register_setting( 'pow_shield_settings_group', 'pow_shield_options', [
-            'sanitize_callback' => [ __CLASS__, 'sanitize_options' ],
-        ] );
-    }
-
-    public static function sanitize_options( mixed $input ): array {
-        if ( ! is_array( $input ) ) $input = [];
-
-        $raw_paths = (string) ( $input['exclude_paths'] ?? '' );
-        $paths     = array_values( array_filter( array_map( 'sanitize_text_field', explode( "\n", $raw_paths ) ) ) );
-
-        return [
-            'enabled'       => ! empty( $input['enabled'] ),
-            'protect_login' => ! empty( $input['protect_login'] ),
-            'cookie_ttl'    => max( 300,  min( 86400, (int) ( $input['cookie_ttl']   ?? 21600 ) ) ),
-            'bits_desktop'  => max( 16,   min( 24,    (int) ( $input['bits_desktop'] ?? 20    ) ) ),
-            'bits_mobile'   => max( 14,   min( 22,    (int) ( $input['bits_mobile']  ?? 18    ) ) ),
-            'bits_privacy'  => max( 12,   min( 20,    (int) ( $input['bits_privacy'] ?? 16    ) ) ),
-            'exclude_paths' => $paths,
-        ];
-    }
-
-    public static function regenerate_secret(): void {
-        check_admin_referer( 'pow_shield_regenerate_secret' );
-        if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Unauthorized' );
-
-        $current = (string) get_option( 'pow_shield_secret', '' );
-        if ( $current !== '' ) {
-            update_option( 'pow_shield_secret_prev', $current, false );
+    public static function init(): void
+    {
+        if (!is_admin()) {
+            return;
         }
-        update_option( 'pow_shield_secret', bin2hex( random_bytes( 32 ) ), false );
+        add_action('admin_menu', [__CLASS__, 'add_menu']);
+        add_action('admin_init', [__CLASS__, 'register_settings']);
+        add_action('admin_post_pow_shield_rotate_secret', [__CLASS__, 'rotate_secret']);
+        add_action('admin_post_pow_shield_enforce_all', [__CLASS__, 'enforce_all']);
+        add_action('admin_notices', [__CLASS__, 'notices']);
+    }
 
-        wp_safe_redirect( admin_url( 'options-general.php?page=pow-shield&rotated=1' ) );
+    public static function add_menu(): void
+    {
+        add_options_page('PoW Shield Settings', 'PoW Shield', 'manage_options', 'pow-shield', [__CLASS__, 'render']);
+    }
+
+    public static function register_settings(): void
+    {
+        register_setting(self::GROUP, Pow_Shield_Settings::OPTION, [
+            'type' => 'array',
+            'sanitize_callback' => ['Pow_Shield_Settings', 'sanitize'],
+            'default' => [],
+        ]);
+    }
+
+    public static function rotate_secret(): void
+    {
+        check_admin_referer('pow_shield_rotate_secret');
+        if (!current_user_can('manage_options')) {
+            wp_die('Unauthorized', 403);
+        }
+        Pow_Shield_Settings::boot();
+        Pow_Shield_Settings::rotate_secret();
+        wp_safe_redirect(admin_url('options-general.php?page=pow-shield&rotated=1'));
         exit;
     }
 
-    public static function render_settings_page(): void {
-        if ( ! current_user_can( 'manage_options' ) ) return;
+    public static function enforce_all(): void
+    {
+        check_admin_referer('pow_shield_enforce_all');
+        if (!current_user_can('manage_options')) {
+            wp_die('Unauthorized', 403);
+        }
+        $changes = [];
+        foreach (['PAGES', 'LOGIN', 'POST', 'REST', 'AJAX', 'XMLRPC', 'ADMIN'] as $c) {
+            $changes['AB_WP_MODE_' . $c] = 'enforce';
+        }
+        Pow_Shield_Settings::update($changes);
+        delete_option('pow_shield_upgrade_notice');
+        wp_safe_redirect(admin_url('options-general.php?page=pow-shield&enforced=1'));
+        exit;
+    }
 
-        $opts = array_merge( [
-            'enabled'       => true,
-            'protect_login' => true,
-            'cookie_ttl'    => 21600,
-            'bits_desktop'  => 20,
-            'bits_mobile'   => 18,
-            'bits_privacy'  => 16,
-            'exclude_paths' => [],
-        ], (array) get_option( 'pow_shield_options', [] ) );
+    public static function notices(): void
+    {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        if (Pow_Shield_Settings::weak_constant_secret()) {
+            echo '<div class="notice notice-error"><p><strong>PoW Shield:</strong> the <code>POW_SHIELD_SECRET</code> constant in <code>wp-config.php</code> is too weak (a signing secret needs at least 256 bits: <code>openssl rand -base64 48</code>) and is being <strong>ignored</strong>; a generated secret from the database is used instead.</p></div>';
+        }
+        $n = get_option('pow_shield_upgrade_notice');
+        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+        if (is_array($n) && $screen && $screen->id !== 'settings_page_pow-shield') {
+            echo '<div class="notice notice-warning"><p><strong>PoW Shield 2.0:</strong> new protection for POST requests, the REST API, admin-ajax and XML-RPC starts in <em>monitor</em> mode on this upgraded site (nothing is blocked yet).  Review the decision log, then <a href="' . esc_url(admin_url('options-general.php?page=pow-shield')) . '">switch to enforce</a>.</p></div>';
+        }
+    }
 
-        $secret         = (string) get_option( 'pow_shield_secret', '' );
-        $secret_defined = defined( 'POW_SHIELD_SECRET' );
-        $rotated        = isset( $_GET['rotated'] );
+    private static function input(string $name, array $def, string $value, bool $locked): void
+    {
+        [, $type, , , , $extra] = array_pad($def, 6, []);
+        $field = esc_attr(Pow_Shield_Settings::OPTION . '[' . $name . ']');
+        $id = esc_attr('ps_' . strtolower($name));
+        $dis = $locked ? ' disabled' : '';
+        switch ($type) {
+            case 'bool':
+                echo '<label><input type="checkbox" id="' . $id . '" name="' . $field . '" value="1"' . checked($value === '1', true, false) . $dis . '> Enabled</label>';
+                break;
+            case 'int':
+                echo '<input type="number" class="small-text" id="' . $id . '" name="' . $field . '" value="' . esc_attr($value) . '" min="' . (int)$extra[0] . '" max="' . (int)$extra[1] . '"' . $dis . '>';
+                break;
+            case 'mode':
+            case 'select':
+                $opts = $type === 'mode' ? ['off', 'monitor', 'enforce'] : $extra;
+                echo '<select id="' . $id . '" name="' . $field . '"' . $dis . '>';
+                foreach ($opts as $o) {
+                    echo '<option value="' . esc_attr($o) . '"' . selected($value, $o, false) . '>' . esc_html($o) . '</option>';
+                }
+                echo '</select>';
+                break;
+            case 'list':
+                echo '<textarea id="' . $id . '" name="' . $field . '" rows="4" cols="50" class="large-text code"' . $dis . '>' . esc_textarea(implode("\n", array_filter(explode(',', $value)))) . '</textarea>';
+                break;
+            default:
+                echo '<input type="text" class="regular-text code" id="' . $id . '" name="' . $field . '" value="' . esc_attr($value) . '"' . $dis . '>';
+        }
+        if ($locked) {
+            echo ' <em>(set in wp-config.php)</em>';
+        }
+    }
 
-        $secret_preview = $secret !== ''
-            ? ( substr( $secret, 0, 8 ) . str_repeat( '*', max( 0, strlen( $secret ) - 8 ) ) . ' (' . strlen( $secret ) . ' chars)' )
-            : '(none — plugin not activated yet?)';
+    public static function render(): void
+    {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        Pow_Shield_Settings::boot();
+        $schema = Pow_Shield_Settings::schema();
+        $store = PowStores::get();
+        $storeName = $store instanceof Pow_Shield_Store ? 'database/object cache (' . $store->mode() . ')' : (PowApcuStore::available() && $store instanceof PowApcuStore ? 'APCu' : get_class($store));
+        $secret = Pow_Shield_Settings::secret();
+        $source = @file_get_contents(POW_SHIELD_DIR . 'includes/lib/SOURCE');
+        $monitor = [];
+        foreach (['PAGES', 'LOGIN', 'POST', 'REST', 'AJAX', 'XMLRPC', 'ADMIN'] as $c) {
+            if (Pow_Shield_Settings::class_mode(strtolower($c)) !== 'enforce') {
+                $monitor[] = strtolower($c) . '=' . Pow_Shield_Settings::class_mode(strtolower($c));
+            }
+        }
+        $notice = get_option('pow_shield_upgrade_notice');
         ?>
         <div class="wrap">
-          <h1>&#x26A1; PoW Shield</h1>
-          <p>A lightweight Proof-of-Work gateway for WordPress. Blocks bots and scrapers without CAPTCHAs.</p>
+          <h1>&#x26A1; PoW Shield <small style="font-weight:normal;color:#666">v<?php echo esc_html(POW_SHIELD_VERSION); ?></small></h1>
+          <p>Proof-of-work gateway: no CAPTCHA, no third-party services, no tracking.  Honest limit: it raises the <em>cost</em> of automation, it cannot stop an agent that drives a real browser.</p>
 
-          <?php if ( $rotated ) : ?>
-            <div class="notice notice-success is-dismissible"><p><strong>Secret rotated.</strong> Old cookies will expire naturally; new visitors will re-verify.</p></div>
+          <?php if (isset($_GET['rotated'])) : ?>
+            <div class="notice notice-success is-dismissible"><p><strong>Secret rotated.</strong> The previous secret stays valid for one rotation so existing passes keep working until they expire.</p></div>
+          <?php endif; ?>
+          <?php if (isset($_GET['enforced'])) : ?>
+            <div class="notice notice-success is-dismissible"><p><strong>All gate classes are now enforced.</strong></p></div>
+          <?php endif; ?>
+
+          <h2>Status</h2>
+          <table class="widefat striped" style="max-width:820px"><tbody>
+            <tr><td>Plugin / core library</td><td><?php echo esc_html('PoW Shield ' . POW_SHIELD_VERSION . ' &middot; ' . trim((string)strtok((string)$source, "\n"))); ?></td></tr>
+            <tr><td>Signing secret</td><td><?php echo PowKeys::secretError($secret) === null ? '&#x2705; OK (&ge; 256 bits, HKDF-SHA256 sub-keys, HMAC-SHA-256 only)' : '&#x274C; ' . esc_html((string)PowKeys::secretError($secret)); ?></td></tr>
+            <tr><td>State store</td><td><?php echo esc_html($storeName); ?><?php echo ($store instanceof Pow_Shield_Store && $store->mode() === 'db') ? ' &middot; rows: ' . (int)$store->count() : ''; ?></td></tr>
+            <tr><td>Decision log</td><td><code><?php echo esc_html(PowLog::dir()); ?></code> (JSON Lines, hashed IPs, <?php echo (int)PowConfig::int('AB_LOG_RETENTION_DAYS', 7, 1, 365); ?> days)</td></tr>
+            <tr><td>Gate</td><td><?php echo $monitor ? '&#x26A0;&#xFE0F; not everything is enforced: <code>' . esc_html(implode(', ', $monitor)) . '</code>' : '&#x2705; all classes enforced'; ?></td></tr>
+          </tbody></table>
+          <?php if ($monitor) : ?>
+            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="margin:10px 0">
+              <input type="hidden" name="action" value="pow_shield_enforce_all">
+              <?php wp_nonce_field('pow_shield_enforce_all'); ?>
+              <button type="submit" class="button button-primary">Switch every gate class to enforce</button>
+              <span class="description">Do this after you have reviewed the decision log in monitor mode (entries <code>"ev":"gate"</code> with <code>"dec":"challenge"</code>).</span>
+            </form>
+          <?php endif; ?>
+          <?php if (is_array($notice) && !empty($notice['dropped'])) : ?>
+            <div class="notice notice-warning inline"><p>Upgrade: these 1.x &ldquo;excluded paths&rdquo; were substring fragments and were <strong>not</strong> carried over (they matched anywhere in the URL, including the query string): <code><?php echo esc_html(implode(', ', array_map('strval', $notice['dropped']))); ?></code>.  Add path <em>prefixes</em> below if you still need them.</p></div>
           <?php endif; ?>
 
           <form method="post" action="options.php">
-            <?php settings_fields( 'pow_shield_settings_group' ); ?>
-
+            <?php settings_fields(self::GROUP); ?>
             <h2>General</h2>
             <table class="form-table" role="presentation">
-              <tr>
-                <th scope="row">Enable PoW Shield</th>
-                <td>
-                  <label>
-                    <input type="checkbox" name="pow_shield_options[enabled]" value="1"
-                      <?php checked( ! empty( $opts['enabled'] ) ); ?>>
-                    Gate all front-end GET/HEAD requests with a proof-of-work challenge
-                  </label>
-                </td>
-              </tr>
-              <tr>
-                <th scope="row">Protect wp-login.php</th>
-                <td>
-                  <label>
-                    <input type="checkbox" name="pow_shield_options[protect_login]" value="1"
-                      <?php checked( ! empty( $opts['protect_login'] ) ); ?>>
-                    Require a solved PoW pass cookie before wp-login.php (GET and POST) is served
-                  </label>
-                  <p class="description">Recommended — stops credential-stuffing/brute-force bots that hit wp-login.php directly. Does not affect the WordPress session/auth cookies or how you log in; it only gates the request before WordPress sees it. Disable this if you have an external system that POSTs to wp-login.php directly without first loading it in a browser.</p>
-                </td>
-              </tr>
-              <tr>
-                <th scope="row"><label for="ps_cookie_ttl">Cookie TTL</label></th>
-                <td>
-                  <input type="number" id="ps_cookie_ttl" name="pow_shield_options[cookie_ttl]"
-                    value="<?php echo esc_attr( (string) $opts['cookie_ttl'] ); ?>"
-                    min="300" max="86400" class="small-text"> seconds
-                  <p class="description">How long the pass cookie is valid (300 – 86400 s). Default: 21600 (6 hours).</p>
-                </td>
-              </tr>
+              <tr><th scope="row">Enable PoW Shield</th><td><label><input type="checkbox" name="<?php echo esc_attr(Pow_Shield_Settings::OPTION); ?>[enabled]" value="1" <?php checked(Pow_Shield_Settings::enabled()); ?>> Gate visitors without a valid pass cookie</label></td></tr>
             </table>
-
-            <h2>Difficulty (bits of leading zeros)</h2>
-            <p class="description">Higher = more work for the visitor's browser. Tier system auto-adjusts based on risk score.</p>
-            <table class="form-table" role="presentation">
-              <tr>
-                <th scope="row"><label for="ps_bits_d">Desktop</label></th>
-                <td><input type="number" id="ps_bits_d" name="pow_shield_options[bits_desktop]"
-                  value="<?php echo esc_attr( (string) $opts['bits_desktop'] ); ?>" min="16" max="24" class="small-text"></td>
-              </tr>
-              <tr>
-                <th scope="row"><label for="ps_bits_m">Mobile UA</label></th>
-                <td><input type="number" id="ps_bits_m" name="pow_shield_options[bits_mobile]"
-                  value="<?php echo esc_attr( (string) $opts['bits_mobile'] ); ?>" min="14" max="22" class="small-text"></td>
-              </tr>
-              <tr>
-                <th scope="row"><label for="ps_bits_p">Privacy browsers (LibreWolf, etc.)</label></th>
-                <td><input type="number" id="ps_bits_p" name="pow_shield_options[bits_privacy]"
-                  value="<?php echo esc_attr( (string) $opts['bits_privacy'] ); ?>" min="12" max="20" class="small-text"></td>
-              </tr>
-            </table>
-
-            <h2>Excluded Paths</h2>
-            <table class="form-table" role="presentation">
-              <tr>
-                <th scope="row"><label for="ps_excludes">Skip paths</label></th>
-                <td>
-                  <textarea id="ps_excludes" name="pow_shield_options[exclude_paths]"
-                    rows="6" cols="50" class="large-text code"
-                  ><?php echo esc_textarea( implode( "\n", (array) $opts['exclude_paths'] ) ); ?></textarea>
-                  <p class="description">One path fragment per line. Requests whose URI contains a listed string skip the PoW check.<br>
-                  <code>/wp-admin/</code>, REST API, cron, and XML-RPC are always skipped automatically. <code>/wp-login.php</code> is gated by default — see "Protect wp-login.php" above.</p>
-                </td>
-              </tr>
-            </table>
-
-            <?php submit_button( 'Save Settings' ); ?>
+            <?php foreach (Pow_Shield_Settings::sections() as $sid => $title) : ?>
+              <h2><?php echo esc_html($title); ?></h2>
+              <table class="form-table" role="presentation">
+                <?php foreach ($schema as $name => $def) : if ($def[0] !== $sid) { continue; } ?>
+                  <tr>
+                    <th scope="row"><label for="ps_<?php echo esc_attr(strtolower($name)); ?>"><?php echo esc_html($def[3]); ?></label></th>
+                    <td>
+                      <?php self::input($name, $def, Pow_Shield_Settings::effective($name), Pow_Shield_Settings::locked($name)); ?>
+                      <?php if ($def[4] !== '') : ?><p class="description"><?php echo esc_html($def[4]); ?> <code><?php echo esc_html($name); ?></code></p><?php endif; ?>
+                    </td>
+                  </tr>
+                <?php endforeach; ?>
+              </table>
+            <?php endforeach; ?>
+            <?php submit_button('Save Settings'); ?>
           </form>
 
           <hr>
-          <h2>Secret Management</h2>
-          <?php if ( $secret_defined ) : ?>
-            <p>
-              <strong><code>POW_SHIELD_SECRET</code></strong> is defined in <code>wp-config.php</code>.
-              Remove or update it there. The database option is ignored while the constant exists.
-            </p>
+          <h2>Secret management</h2>
+          <p>Define the secret in <code>wp-config.php</code> for production (&ge; 256 bits; weak or placeholder values are ignored):</p>
+          <pre style="background:#f6f7f7;padding:10px;border-radius:4px;overflow:auto">define( 'POW_SHIELD_SECRET', 'output-of: openssl rand -base64 48' );
+define( 'POW_SHIELD_SECRET_PREV', 'the previous secret (optional, accepted for overlap)' );</pre>
+          <?php if (defined('POW_SHIELD_SECRET') && !Pow_Shield_Settings::weak_constant_secret()) : ?>
+            <p><strong><code>POW_SHIELD_SECRET</code></strong> is defined in <code>wp-config.php</code>; the database secret is not used.</p>
           <?php else : ?>
-            <p>Current secret: <code><?php echo esc_html( $secret_preview ); ?></code></p>
-            <p>To define it in <code>wp-config.php</code> instead (recommended for production):</p>
-            <pre style="background:#f6f7f7;padding:10px;border-radius:4px;overflow:auto">define( 'POW_SHIELD_SECRET', 'your-64-char-random-string-here' );</pre>
-
-            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
-              <input type="hidden" name="action" value="pow_shield_regenerate_secret">
-              <?php wp_nonce_field( 'pow_shield_regenerate_secret' ); ?>
-              <p>
-                <button type="submit" class="button button-secondary"
-                  onclick="return confirm('Rotate the secret? Existing valid cookies will still work until they expire (previous secret is kept for one rotation cycle).')">
-                  &#x1F504; Rotate Secret
-                </button>
-              </p>
+            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
+              <input type="hidden" name="action" value="pow_shield_rotate_secret">
+              <?php wp_nonce_field('pow_shield_rotate_secret'); ?>
+              <button type="submit" class="button button-secondary" onclick="return confirm('Rotate the secret? Existing passes keep working until they expire (the previous secret is kept for one rotation).')">&#x1F504; Rotate secret</button>
             </form>
           <?php endif; ?>
-
-          <hr>
-          <h2>How It Works</h2>
-          <ol>
-            <li>Every new visitor's browser is asked to compute a SHA-256 hash with enough leading zero bits.</li>
-            <li>Once solved, the server issues a signed <code>abp</code> cookie (valid for the configured TTL).</li>
-            <li>Subsequent requests from that browser carry the cookie and pass through instantly.</li>
-            <li>The adaptive tier system increases difficulty for IPs showing bot-like behaviour.</li>
-          </ol>
-          <p><a href="https://github.com/AfterPacket/pow-shield-php" target="_blank" rel="noopener">GitHub &rarr; AfterPacket/pow-shield-php</a></p>
+          <p class="description">Every setting can also be a constant of the same name in <code>wp-config.php</code>, e.g. <code>define('AB_BITS_T0', 18);</code> (locks the field).  Reference: <code>docs/CONFIG.md</code>.</p>
         </div>
         <?php
     }

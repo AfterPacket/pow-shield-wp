@@ -1,0 +1,3 @@
+pow-shield-php 3.0.0-dev
+commit 677de10f324f838780b337d685ef4700c80e4232
+lib: PowUtil::status overrides an earlier explicit status line (fixes 404 answers on gated WordPress 404 pages)

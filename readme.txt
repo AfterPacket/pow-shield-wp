@@ -1,61 +1,57 @@
 === PoW Shield ===
 Contributors: afterpacket
-Tags: security, bot protection, proof of work, anti-bot, ddos
+Tags: security, bot protection, proof of work, anti-bot, login protection
 Requires at least: 5.9
-Tested up to: 6.7
+Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 1.0.0
+Stable tag: 2.0.0-dev
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
-Lightweight Proof-of-Work (PoW) bot shield for WordPress. No CAPTCHAs, no third-party services.
+Proof-of-Work bot shield for WordPress. No CAPTCHA, no third-party services, no tracking.
 
 == Description ==
 
-PoW Shield stops abusive bot traffic by requiring each new visitor's browser to solve a small SHA-256 computational puzzle before accessing your site. Once solved, a signed cookie grants access for the configured TTL — normal visitors complete this invisibly in under a second.
+PoW Shield makes automation pay for access instead of asking visitors to prove they are human. Every visitor's browser solves a small SHA-256 puzzle once; a signed cookie is then verified in PHP on every request. Sensitive actions (login, registration, password reset, comments, search) can require fresh work per request.
 
-**Key features:**
+**What 2.0 changes (security rewrite):**
 
-* Zero CAPTCHA, zero third-party tracking
-* Adaptive difficulty — raises the bar automatically for IPs exhibiting bot-like behaviour
-* Mobile and privacy-browser aware (lower difficulty for slower devices)
-* Signed, HMAC-verified pass cookie (6-hour default TTL)
-* wp-login.php is protected by default (GET and POST) to stop brute-force/credential-stuffing bots; toggle available if you need the legacy bypass
-* Automatic bypass for wp-admin, REST API, cron, XML-RPC, feeds
-* User-configurable excluded paths
-* APCu support for high-performance rate tracking; WordPress transients as fallback
-* Secret rotation with overlap (old cookies stay valid through the transition)
+* Authoritative PHP verification of an HMAC-SHA-256 pass cookie (HKDF sub-keys, type/alg tags, no asymmetric crypto)
+* Single-use challenge tokens bound to the visitor's network prefix and User-Agent; per-cookie rate limit and revocation
+* Exemptions are decided on the canonical path, never by a substring of the URL. The 1.x bypasses are gone (`/?x=/wp-json/`, `interim-login`, blanket REST / admin-ajax / XML-RPC / POST exemptions). XML-RPC is opt-in.
+* Atomic, bounded state (object cache, APCu or a dedicated table)
+* A weak POW_SHIELD_SECRET in wp-config.php is ignored, never an outage
+* Behind Cloudflare: trusted-proxy handling so the real client address is used
+* Privacy: the decision log stores only reason codes and daily-rotating hashed IPs
+
+Honest limit: a proof-of-work gate raises the cost of automation, it cannot stop an agent that drives a real browser.
 
 == Installation ==
 
-1. Upload the `pow-shield` folder to `/wp-content/plugins/`.
-2. Activate the plugin in **Plugins > Installed Plugins**.
-3. Go to **Settings > PoW Shield** to configure.
-
-For production, add your secret to `wp-config.php`:
-
-  define( 'POW_SHIELD_SECRET', 'your-64-char-random-string' );
+1. Upload the `pow-shield` folder to `/wp-content/plugins/` and activate it.
+2. Open **Settings > PoW Shield**. Upgrading from 1.x? The new coverage starts in monitor mode; review the log, then switch to enforce.
+3. For production put a 256-bit secret in `wp-config.php`: `define( 'POW_SHIELD_SECRET', 'output of: openssl rand -base64 48' );`
+4. Behind Cloudflare set the trusted proxies and the client-IP header in the settings.
 
 == Frequently Asked Questions ==
 
 = Will this break my RSS feed readers? =
-No — feed requests are automatically bypassed.
+No - feeds are exempt by default (decided by WordPress itself).
 
-= Will logged-in admin users be challenged? =
-No — all requests to wp-admin are automatically bypassed.
+= Will logged-in users be challenged? =
+No - logged-in users are never gated.
 
-= Does this work without Apache / mod_rewrite? =
-Yes. Unlike the standalone version, this plugin works at the PHP level via WordPress hooks — no server config required.
+= Do I need to change my web server configuration? =
+No. The plugin works at the PHP level on Apache and nginx.
 
-= Can I exclude specific pages? =
-Yes — add path fragments under Settings > PoW Shield > Excluded Paths.
+= Can I exempt specific URLs? =
+Yes - "Excluded paths": one path prefix per line (whole segments, canonical path, query string ignored).
 
 == Changelog ==
 
-= 1.0.3 =
-* wp-login.php is now gated by the PoW challenge by default (both GET and POST), closing a gap where brute-force/credential-stuffing bots hitting wp-login.php directly were never challenged. The gate hooks login_init, because wp-login.php is a separate entry point that never fires template_redirect and so was invisible to the front-end gate.
-* Failed WordPress login attempts now feed the adaptive risk engine, raising PoW difficulty for offending IPs.
-* Added "Protect wp-login.php" setting to restore the previous full-bypass behavior if needed.
+= 2.0.0-dev =
+* Security rewrite on the pow-shield-php v3 core: authoritative cookie verification, single-use tokens, network binding, bounded atomic state, path-based exemptions, opt-in XML-RPC.
+* See CHANGELOG.md in the plugin directory for details and the migration notes.
 
-= 1.0.0 =
-* Initial WordPress plugin release, ported from pow-shield-php.
+= 1.0.3 =
+* wp-login.php gated by default; failed logins feed the risk engine.

@@ -1,9 +1,9 @@
 <?php
 /**
  * Plugin Name: PoW Shield
- * Plugin URI:  https://github.com/AfterPacket/pow-shield-php
- * Description: Lightweight Proof-of-Work (PoW) gateway for WordPress. Reduces abusive traffic without CAPTCHAs or third-party services.
- * Version:     1.0.3
+ * Plugin URI:  https://github.com/AfterPacket/pow-shield-wp
+ * Description: Proof-of-Work gateway for WordPress: no CAPTCHA, no third-party services.  Authoritative pass-cookie verification, single-use challenges, network/TLS binding, per-request PoW for login/registration/reset/comments/search, honeypots and behavioural detection.
+ * Version:     2.0.0-dev
  * Author:      AfterPacket
  * Author URI:  https://github.com/AfterPacket
  * License:     GPL-3.0-or-later
@@ -15,49 +15,68 @@
 
 declare(strict_types=1);
 
-if (!defined("ABSPATH")) {
-    exit();
+if (!defined('ABSPATH')) {
+    exit;
 }
 
-define("POW_SHIELD_VERSION", "1.0.3");
-define("POW_SHIELD_DIR", plugin_dir_path(__FILE__));
-define("POW_SHIELD_URL", plugin_dir_url(__FILE__));
+// Product version of the PLUGIN (shown on the challenge page).  The bundled core library has its own version: includes/lib/SOURCE.
+// Keep in sync: the "Version:" header above, readme.txt "Stable tag", README badge, CHANGELOG (php scripts/set-version.php --check).
+define('POW_SHIELD_VERSION', '2.0.0-dev');
+define('POW_SHIELD_FILE', __FILE__);
+define('POW_SHIELD_DIR', plugin_dir_path(__FILE__));
+define('POW_SHIELD_URL', plugin_dir_url(__FILE__));
 
-require_once POW_SHIELD_DIR . "includes/class-pow-tier.php";
-require_once POW_SHIELD_DIR . "includes/class-pow-verify.php";
-require_once POW_SHIELD_DIR . "includes/class-pow-challenge.php";
-require_once POW_SHIELD_DIR . "includes/class-pow-admin.php";
-require_once POW_SHIELD_DIR . "includes/class-pow-core.php";
+require_once POW_SHIELD_DIR . 'includes/class-pow-settings.php';
+require_once POW_SHIELD_DIR . 'includes/class-pow-core.php';
+require_once POW_SHIELD_DIR . 'includes/class-pow-admin.php';
 
-add_action("plugins_loaded", ["Pow_Shield_Core", "init"], 1);
-add_action("plugins_loaded", ["Pow_Shield_Admin", "init"], 5);
+add_action('plugins_loaded', ['Pow_Shield_Core', 'init'], 1);
+add_action('plugins_loaded', ['Pow_Shield_Admin', 'init'], 5);
+add_action('plugins_loaded', 'pow_shield_maybe_upgrade', 2);
+add_action('pow_shield_gc', 'pow_shield_run_gc');
 
-register_activation_hook(__FILE__, "pow_shield_activate");
-register_deactivation_hook(__FILE__, "pow_shield_deactivate");
+register_activation_hook(__FILE__, 'pow_shield_activate');
+register_deactivation_hook(__FILE__, 'pow_shield_deactivate');
 
 function pow_shield_activate(): void
 {
-    if (!get_option("pow_shield_secret")) {
-        update_option("pow_shield_secret", bin2hex(random_bytes(32)), false);
-    }
-    if (false === get_option("pow_shield_options")) {
-        update_option(
-            "pow_shield_options",
-            [
-                "enabled" => true,
-                "protect_login" => true,
-                "cookie_ttl" => 21600,
-                "bits_desktop" => 20,
-                "bits_mobile" => 18,
-                "bits_privacy" => 16,
-                "exclude_paths" => [],
-            ],
-            false,
-        );
-    }
+    pow_shield_install();
 }
 
 function pow_shield_deactivate(): void
 {
-    // intentionally blank
+    wp_clear_scheduled_hook('pow_shield_gc');
+}
+
+/** Table, secret, settings migration, cron.  Safe to call repeatedly. */
+function pow_shield_install(): void
+{
+    Pow_Shield_Settings::boot();
+    Pow_Shield_Store::install();
+    Pow_Shield_Settings::secret();                       // creates a 256-bit secret when none exists (or the stored one is weak)
+    Pow_Shield_Settings::migrate_legacy();               // 1.x -> 2.x options (the new coverage starts in "monitor" on upgraded sites)
+    if (get_option(Pow_Shield_Settings::OPTION, null) === null) {
+        add_option(Pow_Shield_Settings::OPTION, ['_v' => '2'], '', false);
+    }
+    if (!wp_next_scheduled('pow_shield_gc')) {
+        wp_schedule_event(time() + 300, 'daily', 'pow_shield_gc');
+    }
+}
+
+function pow_shield_maybe_upgrade(): void
+{
+    if ((string)get_option(Pow_Shield_Settings::DB_VERSION_OPTION, '') !== Pow_Shield_Settings::DB_VERSION) {
+        pow_shield_install();
+    }
+}
+
+function pow_shield_run_gc(): void
+{
+    Pow_Shield_Settings::boot();
+    try {
+        PowStores::get()->gc();
+        PowLog::prune(PowLog::dir());
+    } catch (Throwable $e) {
+        // housekeeping only
+    }
 }

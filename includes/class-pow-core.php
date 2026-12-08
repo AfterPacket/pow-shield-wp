@@ -1,314 +1,252 @@
 <?php
 declare(strict_types=1);
 
-if (!defined("ABSPATH")) {
-    exit();
+if (!defined('ABSPATH')) {
+    exit;
 }
 
 /**
- * Core request interception + REST verify endpoint.
+ * The gate, WordPress edition.
+ *
+ * The security logic is the pow-shield core library (includes/lib, PowGate): HMAC-verified pass cookie, single-use challenge tokens,
+ * network/TLS binding, revocation, per-cookie rate limit, behavioural detection.  This class decides WHICH requests are gated and
+ * connects the library to WordPress.
+ *
+ * Two stages:
+ *   init  (priority 0)            entry points that never reach template_redirect or that are not "pages":
+ *                                 wp-login.php, xmlrpc.php, REST, admin-ajax/admin-post, wp-admin, and every non-GET/HEAD request
+ *   template_redirect (priority 1) front-end GET/HEAD pages, after WordPress knows whether it is a feed / robots.txt / favicon
+ *
+ * Exemptions are decided on the CANONICAL PATH (never a substring of the URI, never the query string):
+ *   - logged-in users, wp-cron.php, WP-CLI, feeds / robots.txt / favicon (stage 2 only)
+ *   - PoW Shield's own AJAX actions (exact action names)
+ *   - /xmlrpc.php ONLY when "Allow XML-RPC" is ticked (opt-in)
+ *   - the operator's "Excluded paths" (whole-segment prefixes, enforced by the library)
+ * There is no interim-login bypass, and REST, admin-ajax, XML-RPC and POST are no longer blanket-exempt.
  */
-class Pow_Shield_Core
+final class Pow_Shield_Core
 {
+    /** wp_ajax_* actions PoW Shield serves itself (reachable without a pass). */
+    private const OWN_ACTIONS = ['pow_shield_verify', 'pow_shield_action'];
+
     public static function init(): void
     {
-        $options = (array) get_option("pow_shield_options", []);
-        if (empty($options["enabled"])) {
+        Pow_Shield_Settings::boot();
+        if (!Pow_Shield_Settings::enabled() || PHP_SAPI === 'cli' || defined('WP_CLI')) {
             return;
         }
 
-        add_action("rest_api_init", [__CLASS__, "register_rest_routes"]);
-        add_action("template_redirect", [__CLASS__, "maybe_challenge"], 1);
-
-        // wp-login.php never fires template_redirect — it is a separate entry
-        // point that bypasses template-loader.php entirely — so the front-end
-        // gate above can never see it. login_init is the equivalent hook there,
-        // and it runs before wp-login.php processes any credentials.
-        add_action("login_init", [__CLASS__, "maybe_challenge_login"], 0);
-
-        add_action("wp_login_failed", [__CLASS__, "on_login_failed"]);
-    }
-
-    /**
-     * Feed real WordPress login failures into the adaptive risk engine so
-     * an IP grinding through wp-login.php gets a harder PoW tier, even if
-     * it's a real browser carrying a valid pass cookie.
-     */
-    public static function on_login_failed(string $username): void
-    {
-        Pow_Shield_Tier::mark_failed(Pow_Shield_Tier::client_ip());
-    }
-
-    // ── REST endpoint ─────────────────────────────────────────────────────────
-
-    public static function register_rest_routes(): void
-    {
-        register_rest_route("pow-shield/v1", "/verify", [
-            "methods" => \WP_REST_Server::CREATABLE,
-            "callback" => [__CLASS__, "rest_verify"],
-            "permission_callback" => "__return_true",
-        ]);
-    }
-
-    public static function rest_verify(
-        \WP_REST_Request $request,
-    ): \WP_REST_Response {
-        $token = (string) ($request->get_param("token") ?? "");
-        $counter = (string) ($request->get_param("counter") ?? "");
-        $next = Pow_Shield_Verify::safe_rel_url(
-            (string) ($request->get_param("next") ?? "/"),
-        );
-
-        $ip = Pow_Shield_Tier::client_ip();
-
-        if ($token === "" || $counter === "" || !ctype_digit($counter)) {
-            Pow_Shield_Tier::mark_failed($ip);
-            return new \WP_REST_Response(
-                ["ok" => false, "error" => "bad-input"],
-                400,
-            );
+        // beacon image: handled before WordPress does anything else
+        if (isset($_GET['pow_shield_beacon']) && is_string($_GET['pow_shield_beacon'])) {
+            self::serve_beacon();
         }
 
-        [$ok_tok, $tok, $err] = Pow_Shield_Verify::token_parse_and_verify_v2(
-            $token,
-        );
-        if (!$ok_tok || !is_array($tok)) {
-            Pow_Shield_Tier::mark_failed($ip);
-            return new \WP_REST_Response(
-                ["ok" => false, "error" => $err ?: "bad-token"],
-                400,
-            );
-        }
+        add_action('init', [__CLASS__, 'gate_early'], 0);
+        add_action('template_redirect', [__CLASS__, 'gate_frontend'], 1);
 
-        $bits_i = (int) $tok["bits"];
-        $hash_bin = hash("sha256", $token . "." . $counter, true);
-        if (!Pow_Shield_Verify::leading_zero_bits_ok($hash_bin, $bits_i)) {
-            Pow_Shield_Tier::mark_failed($ip);
-            return new \WP_REST_Response(
-                ["ok" => false, "error" => "pow"],
-                400,
-            );
-        }
+        add_action('wp_ajax_nopriv_pow_shield_verify', [__CLASS__, 'ajax_verify']);
+        add_action('wp_ajax_pow_shield_verify', [__CLASS__, 'ajax_verify']);
 
-        // Issue pass cookie
-        $keys = Pow_Shield_Verify::pow_keys();
-        $kid = (string) ($tok["kid"] ?? array_key_first($keys));
-        $key = $keys[$kid] ?? reset($keys);
-        $options = (array) get_option("pow_shield_options", []);
-        $cookie_ttl = (int) ($options["cookie_ttl"] ?? 21600);
+        // GC about once in 500 requests (and daily via cron)
+        add_action('shutdown', [PowStores::class, 'maybeGc']);
 
-        $cookie_val = Pow_Shield_Verify::issue_pass_cookie(
-            $kid,
-            $key,
-            $cookie_ttl,
-        );
-
-        // Set the cookie on the root domain (e.g. .transparencyreport.pw)
-        // so it is valid for both www. and non-www. This prevents the challenge
-        // from re-firing after redirect when www/non-www differ.
-        $cookie_host = explode(":", (string) ($_SERVER["HTTP_HOST"] ?? ""))[0];
-        $cookie_domain =
-            $cookie_host !== ""
-                ? "." . ltrim(preg_replace("/^www\./i", "", $cookie_host), ".")
-                : "";
-
-        setcookie("abp", $cookie_val, [
-            "expires" => time() + $cookie_ttl,
-            "path" => "/",
-            "domain" => $cookie_domain,
-            "secure" => is_ssl(),
-            "httponly" => true,
-            "samesite" => "Lax",
-        ]);
-
-        Pow_Shield_Tier::mark_trusted($ip);
-
-        return new \WP_REST_Response(["ok" => true, "to" => $next], 200);
-    }
-
-    // ── request gate ──────────────────────────────────────────────────────────
-
-    public static function maybe_challenge(): void
-    {
-        if (self::should_skip()) {
-            return;
-        }
-
-        if (self::has_valid_pass_cookie()) {
-            return;
-        }
-
-        self::send_challenge();
-        // send_challenge() exits
-    }
-
-    /**
-     * Gate for wp-login.php, reached via login_init because template_redirect
-     * does not fire on that entry point. Runs before wp-login.php dispatches
-     * its action, so unsolved requests never reach wp_signon() at all.
-     */
-    public static function maybe_challenge_login(): void
-    {
-        $options = (array) get_option("pow_shield_options", []);
-
-        $protect_login =
-            !array_key_exists("protect_login", $options) ||
-            !empty($options["protect_login"]);
-        if (!$protect_login) {
-            return;
-        }
-
-        // Never gate an already-authenticated user. They are by definition not
-        // the brute-force traffic being filtered, and locking a live admin out
-        // of their own login page is the one failure worth avoiding outright.
-        if (is_user_logged_in()) {
-            return;
-        }
-
-        // The expired-session prompt renders inside an iframe in wp-admin, and
-        // the challenge page sends X-Frame-Options: DENY, which would break it.
-        if (!empty($_REQUEST["interim-login"])) {
-            return;
-        }
-
-        // Logging out is not an attack surface and must always succeed.
-        $action = isset($_REQUEST["action"])
-            ? (string) $_REQUEST["action"]
-            : "login";
-        if ($action === "logout") {
-            return;
-        }
-
-        // User-defined excluded paths still take precedence.
-        $uri = (string) ($_SERVER["REQUEST_URI"] ?? "");
-        $excludes = (array) ($options["exclude_paths"] ?? []);
-        foreach ($excludes as $path) {
-            $path = trim((string) $path);
-            if ($path !== "" && str_contains($uri, $path)) {
-                return;
+        foreach (['Pow_Shield_Actions', 'Pow_Shield_Detect'] as $cls) {
+            if (class_exists($cls)) {
+                $cls::init();
             }
         }
-
-        if (self::has_valid_pass_cookie()) {
-            return;
-        }
-
-        self::send_challenge();
-        // send_challenge() exits
     }
 
-    private static function has_valid_pass_cookie(): bool
-    {
-        $cookie_val = (string) ($_COOKIE["abp"] ?? "");
-        if ($cookie_val === "") {
-            return false;
-        }
+    /* ------------------------------------------------------------------ request helpers */
 
-        [$valid] = Pow_Shield_Verify::validate_pass_cookie($cookie_val);
-        return (bool) $valid;
+    /** @param array<mixed> $a */
+    private static function unslash(array $a): array
+    {
+        $out = [];
+        foreach ($a as $k => $v) {
+            $out[$k] = is_string($v) ? wp_unslash($v) : $v;
+        }
+        return $out;
     }
 
-    private static function send_challenge(): void
+    /** PowRequest from the (un-slashed) superglobals: WordPress runs wp_magic_quotes() on $_SERVER / $_COOKIE. */
+    public static function request(): PowRequest
     {
-        // Tell every WP caching plugin (SpeedyCache, WP Super Cache, W3TC,
-        // WP Rocket, LiteSpeed Cache, etc.) NOT to cache the challenge page.
-        // This must be defined before render() outputs anything.
-        if (!defined("DONOTCACHEPAGE")) {
-            define("DONOTCACHEPAGE", true);
+        $r = PowRequest::fromServer(self::unslash($_SERVER), self::unslash($_COOKIE));
+        foreach ($r->stripKeys as $k) {
+            unset($_SERVER[$k]);              // a forged TLS-fingerprint header must not reach other plugins either
         }
-        if (!defined("DONOTCACHEDB")) {
-            define("DONOTCACHEDB", true);
-        }
-        if (!defined("DONOTMINIFY")) {
-            define("DONOTMINIFY", true);
-        }
-        if (!defined("DONOTCDN")) {
-            define("DONOTCDN", true);
-        }
-
-        $target = self::current_url();
-        Pow_Shield_Challenge::render($target);
-        // render() exits
+        return $r;
     }
 
-    // ── skip logic ────────────────────────────────────────────────────────────
-
-    private static function should_skip(): bool
+    /** Candidate site-relative forms of a canonical path (WordPress in a sub-directory, siteurl != home). */
+    private static function rel_forms(?string $canon): array
     {
-        // WP admin (includes admin-ajax.php)
-        if (is_admin()) {
-            return true;
+        if ($canon === null) {
+            return [];
         }
-
-        // WP cron
-        if (wp_doing_cron()) {
-            return true;
+        $forms = [$canon];
+        foreach ([home_url('/'), site_url('/')] as $u) {
+            $p = PowPath::normalize((string)(wp_parse_url($u, PHP_URL_PATH) ?? '/'));
+            if ($p !== null && $p !== '/' && PowPath::under($canon, $p)) {
+                $rel = substr($canon, strlen($p));
+                $forms[] = $rel === '' ? '/' : $rel;
+            }
         }
+        return array_values(array_unique($forms));
+    }
 
-        // RSS/Atom feeds (no JS/cookies)
-        if (is_feed()) {
-            return true;
-        }
+    private static function is_path(?string $canon, string $path): bool
+    {
+        return in_array($path, self::rel_forms($canon), true);
+    }
 
-        $uri = (string) ($_SERVER["REQUEST_URI"] ?? "");
-        $options = (array) get_option("pow_shield_options", []);
-
-        // Login — protected by default (brute-force target). Admins can opt
-        // back out to the legacy full-bypass via Settings > PoW Shield.
-        $is_login = str_contains($uri, "/wp-login.php");
-        $protect_login =
-            !array_key_exists("protect_login", $options) ||
-            !empty($options["protect_login"]);
-        if ($is_login && !$protect_login) {
-            return true;
-        }
-
-        // Cron (direct URL hit)
-        if (str_contains($uri, "/wp-cron.php")) {
-            return true;
-        }
-
-        // XML-RPC
-        if (str_contains($uri, "/xmlrpc.php")) {
-            return true;
-        }
-
-        // REST API (our verify endpoint is included — it must not be gated)
-        $rest_prefix = (string) get_option("permalink_structure")
-            ? rest_get_url_prefix()
-            : "wp-json";
-        if (str_contains($uri, "/" . $rest_prefix . "/")) {
-            return true;
-        }
-
-        // Only gate GET and HEAD — except wp-login.php, whose actual
-        // credential submission arrives as POST and is the thing brute-force
-        // tools abuse, so it stays gated (behind the pass cookie) too.
-        $method = strtoupper((string) ($_SERVER["REQUEST_METHOD"] ?? "GET"));
-        if (!in_array($method, ["GET", "HEAD"], true)) {
-            if (!($is_login && $protect_login)) {
+    private static function under_path(?string $canon, string $prefix): bool
+    {
+        foreach (self::rel_forms($canon) as $f) {
+            if (PowPath::under($f, $prefix)) {
                 return true;
             }
         }
-
-        // User-defined excluded paths
-        $excludes = (array) ($options["exclude_paths"] ?? []);
-        foreach ($excludes as $path) {
-            $path = trim((string) $path);
-            if ($path !== "" && str_contains($uri, $path)) {
-                return true;
-            }
-        }
-
         return false;
     }
 
-    private static function current_url(): string
+    /** login | xmlrpc | ajax | admin | rest | cron | post | page */
+    public static function classify(PowRequest $r): string
     {
-        $uri = (string) ($_SERVER["REQUEST_URI"] ?? "/");
-        $parsed = parse_url($uri);
-        $path = (string) ($parsed["path"] ?? "/");
-        $query = (string) ($parsed["query"] ?? "");
-        return $path . ($query !== "" ? "?" . $query : "");
+        $p = $r->path;
+        if (self::is_path($p, '/wp-cron.php')) {
+            return 'cron';
+        }
+        if (self::is_path($p, '/wp-login.php')) {
+            return 'login';
+        }
+        if (self::is_path($p, '/xmlrpc.php')) {
+            return 'xmlrpc';
+        }
+        if (self::is_path($p, '/wp-admin/admin-ajax.php') || self::is_path($p, '/wp-admin/admin-post.php')) {
+            return 'ajax';
+        }
+        if (self::under_path($p, '/wp-admin')) {
+            return 'admin';
+        }
+        $rest = '/' . strtolower(trim(rest_get_url_prefix(), '/'));
+        if (self::under_path($p, $rest) || isset($_GET['rest_route'])) {
+            return 'rest';               // ?rest_route= is only used to classify (stricter); nothing is exempted by the query string
+        }
+        if ($r->method !== 'GET' && $r->method !== 'HEAD') {
+            return 'post';
+        }
+        return 'page';
+    }
+
+    private static function is_own_action(): bool
+    {
+        $a = $_REQUEST['action'] ?? '';
+        return is_string($a) && in_array($a, self::OWN_ACTIONS, true);
+    }
+
+    /* ------------------------------------------------------------------ gate */
+
+    public static function gate_early(): void
+    {
+        $r = self::request();
+        $class = self::classify($r);
+        if ($class === 'page') {
+            return;                      // stage 2
+        }
+        self::run_gate($class, $r);
+    }
+
+    public static function gate_frontend(): void
+    {
+        if (is_robots() || is_embed() || is_trackback() || (function_exists('is_favicon') && is_favicon())) {
+            return;
+        }
+        if (is_feed() && Pow_Shield_Settings::effective('AB_WP_EXEMPT_FEEDS') !== '0') {
+            return;                      // decided by WordPress's own query parsing (is_feed()), never by URL text
+        }
+        $r = self::request();
+        if (self::classify($r) !== 'page') {
+            return;                      // already handled at init
+        }
+        self::run_gate('pages', $r);
+    }
+
+    private static function run_gate(string $class, PowRequest $r): void
+    {
+        if ($class === 'cron' || wp_doing_cron() || defined('WP_INSTALLING')) {
+            return;
+        }
+        $mode = Pow_Shield_Settings::class_mode($class === 'page' ? 'pages' : $class);
+        if ($mode === 'off') {
+            return;
+        }
+        if (is_user_logged_in()) {
+            return;                      // authenticated: WordPress's own auth applies
+        }
+        if ($class === 'ajax' && self::is_own_action()) {
+            return;
+        }
+        if ($class === 'xmlrpc' && Pow_Shield_Settings::effective('AB_WP_ALLOW_XMLRPC') === '1') {
+            return;                      // explicit opt-in, exactly /xmlrpc.php
+        }
+
+        // Tell every caching plugin not to store the challenge (and not to serve a cached page past the gate)
+        foreach (['DONOTCACHEPAGE', 'DONOTCACHEDB', 'DONOTMINIFY', 'DONOTCDN'] as $c) {
+            if (!defined($c)) {
+                define($c, true);
+            }
+        }
+
+        Pow_Shield_Settings::set_gate_mode($mode);
+        $v = PowGate::decide($r);
+        PowGate::respond($v, $r);        // exits unless allowed (or monitor mode)
+        PowGate::afterAllow($r, $v);
+    }
+
+    /* ------------------------------------------------------------------ own endpoints */
+
+    /** admin-ajax.php?action=pow_shield_verify  (POST token, counter, next) */
+    public static function ajax_verify(): void
+    {
+        nocache_headers();
+        if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') {
+            wp_send_json(['ok' => false, 'error' => 'method'], 405);
+        }
+        $r = self::request();
+        $res = PowVerify::handle($r, self::unslash($_POST));
+        if ($res['retry_after'] > 0) {
+            header('Retry-After: ' . $res['retry_after']);
+        }
+        if ($res['cookie'] !== null) {
+            PowPass::send($res['cookie'], $r);
+        }
+        wp_send_json($res['body'], $res['status']);
+    }
+
+    /** /?pow_shield_beacon=<token>  -> 1x1 GIF, credited to the pass cookie that came with the request */
+    public static function serve_beacon(): void
+    {
+        foreach (['DONOTCACHEPAGE', 'DONOTCACHEDB', 'DONOTMINIFY', 'DONOTCDN'] as $c) {
+            if (!defined($c)) {
+                define($c, true);
+            }
+        }
+        if (!headers_sent()) {
+            header('Content-Type: image/gif');
+            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+            header('Pragma: no-cache');
+            header('X-Content-Type-Options: nosniff');
+            header('Content-Length: ' . strlen(PowBeacon::GIF));
+        }
+        if (PowKeys::readiness() === null && PowBeacon::mode() !== 'off') {
+            $r = self::request();
+            if (PowState::bump('brate', $r->ip, 60) <= PowConfig::int('AB_BEACON_RATE', 600, 30, 100000)) {
+                PowBeacon::record($r, wp_unslash((string)$_GET['pow_shield_beacon']));
+            }
+        }
+        echo PowBeacon::GIF;
+        exit;
     }
 }
