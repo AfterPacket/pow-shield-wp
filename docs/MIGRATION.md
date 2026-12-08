@@ -18,6 +18,7 @@
 | REST, admin-ajax, XML-RPC, cron, every non-GET request were always skipped | gated; exact exceptions only (`wp-cron.php`, PoW Shield's own AJAX actions, logged-in users) | exempt machine clients with *Excluded paths* (`/wp-json/jetpack`), tick *Allow XML-RPC* for Jetpack / the mobile app |
 | `?interim-login=1` skipped the login gate | no bypass | the re-auth iframe carries the visitor's pass cookie, so it works without a bypass |
 | verify endpoint `/wp-json/pow-shield/v1/verify` | `admin-ajax.php?action=pow_shield_verify` | none (cached challenge pages from 1.x simply re-render) |
+| REST clients with application passwords (HTTP Basic) were never gated (REST was exempt) | authenticated API requests are **not** gated; wrong credentials and anonymous calls are | none - they keep working; other machine clients (webhooks, uptime monitors) need *Excluded paths* |
 | `POW_SHIELD_SECRET` of any length | must be >= 256 bits; weak values are **ignored** and flagged | `openssl rand -base64 48` |
 | state in transients / APCu | object cache → APCu → `{prefix}pow_shield_state` | none; the table is created on activation/upgrade |
 | cookie `Domain` taken from the Host header | `.example.com` only when the request host is the home host or its `www.` | none |

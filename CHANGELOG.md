@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/).  No version is tagged o
 
 ## [2.0.0-dev] - Unreleased (branch `dev`)
 
+### Tests with a real browser
+
+- `BrowserWpTest` (2 tests): headless **Chrome driven through DevTools** (`tests/js/browser-steps.js`, no dependencies): the challenge page under its nonce CSP, the Web Worker solving a REAL 18-bit challenge, the `Link: rel=preload` beacon fetched with the pass cookie, the search interstitial (`action.js` autosubmit), and the login form with the plugin's own `action.js` vs a plain form.
+  `AB_TEST_BROWSER=/path/to/chrome` (defaults: Chrome / Edge install locations); the tests skip without a browser or Node.
+
 ### Tests against nginx
 
 - `NginxWpTest` (7 tests): the same WordPress behind a real **nginx + php-cgi (FastCGI)**: headers / status line / `Link` through FastCGI, forged cookies and the F7 URIs as nginx delivers them, replay and binding through `ngx_http_realip_module` (no plugin-level proxy settings),

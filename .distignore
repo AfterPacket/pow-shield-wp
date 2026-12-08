@@ -1,0 +1,11 @@
+# Files that stay in the repository but are not shipped in a plugin zip (WordPress.org / WP-CLI dist-archive convention)
+.git
+.gitattributes
+.gitignore
+.distignore
+tests
+scripts
+docs
+CHANGELOG.md
+README.md
+VERSION

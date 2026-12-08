@@ -61,3 +61,8 @@ Yes - "Excluded paths": one path prefix per line (whole segments, canonical path
 
 = 1.0.3 =
 * wp-login.php gated by default; failed logins feed the risk engine.
+
+== Upgrade Notice ==
+
+= 2.0.0-dev =
+Security rewrite. Visitors solve one new challenge (the cookie format changed). On upgraded sites the new coverage (POST, REST, admin-ajax, XML-RPC, wp-admin) starts in monitor mode: read the decision log, then switch to enforce. "Excluded paths" entries that were URL substrings are dropped and listed in the settings - re-add real path prefixes. See docs/MIGRATION.md.

@@ -1,3 +1,3 @@
 pow-shield-php 3.0.0-dev
-commit 0528980439146ea8c7c382c3f165636455bc952a
-action.js: embedder options (data-action-param, data-forms, empty account, autosubmit)
+commit 81285bd806ecafba50ef9b6f91967434c2d7e938
+docs: F7 is fixed in the WordPress plugin too; cross-references to pow-shield-wp 2.0.0-dev

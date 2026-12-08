@@ -26,6 +26,7 @@ MariaDB on a throw-away data directory works well: `mariadb-install-db --datadir
 | per-request PoW: login / register / reset / comment (form + REST) / search (form, URL, REST) | `ActionWpTest` |
 | the gate runs before the main query (W12) | `GateWpTest :: W12` |
 | (g) honeypot, (h) beacon, velocity, 404 ratio, User-Agents, revocation, no lock-out of humans, log privacy | `DetectWpTest` (15) |
+| a real browser: challenge at 18 bits in a Web Worker, nonce CSP, Link-preload beacon, search interstitial, login with `action.js` | `BrowserWpTest` (2) |
 | nginx + FastCGI: headers, status line, F7 URIs, realip, action PoW, decoys, beacon, log directory | `NginxWpTest` (7) |
 | (e) exemption bypass attempts stay gated | `GateWpTest :: F7 …` (3), exclusions test |
 | (i) human flow within the target time | `GateWpTest :: (i)` |

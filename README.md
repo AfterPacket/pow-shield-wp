@@ -224,6 +224,7 @@ php tests/run.php --suite=unit                       # no WordPress needed
 php tests/run.php --filter=F7                        # only tests whose name contains "F7"
 php scripts/set-version.php --check                  # version consistency
 ```
+`export AB_TEST_BROWSER=/path/to/chrome` (or an installed Chrome / Edge) additionally drives a **real headless browser** through the challenge, the search interstitial and the login form (`BrowserWpTest`).
 `export AB_TEST_NGINX=/path/to/nginx` additionally runs the same WordPress behind a real **nginx + php-cgi (FastCGI)** (`NginxWpTest`).  Apache cannot be run in the test environment; the gate is plain PHP, see [`docs/SECURITY-FINDINGS.md`](docs/SECURITY-FINDINGS.md).
 See [`tests/README.md`](tests/README.md).  Missing pieces make the integration tests **skip**, never fail.
 

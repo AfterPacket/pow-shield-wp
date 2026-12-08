@@ -9,6 +9,7 @@
  *   rest_allow_anonymous_comments is switched on when WPT_REST_ANON_COMMENTS is defined (REST comment path test)
  *   plugins_loaded / init -> "ua-plugins_loaded:<base64>" / "ua-init:<base64>": the User-Agent Pow_Shield_Core::request() reports at those moments
  *   (before and after wp_magic_quotes()), so a test can prove it is the REAL User-Agent at both
+ *   (mu-plugins load before plugins) a request for the beacon image -> "beacon-request:cookie|nocookie": did a real browser fetch it, with the pass cookie?
  *   comment_flood_filter is switched off: WordPress's own 15-second flood check would answer before (REST) or after (form) the PoW check
  *   and make comment tests depend on timing
  */
@@ -43,6 +44,9 @@ add_action('init', static function () use ($spy): void {
         $spy('ua-init:' . base64_encode(Pow_Shield_Core::request()->ua));
     }
 }, 5);
+if (isset($_GET['pow_shield_beacon'])) {
+    $spy('beacon-request:' . (isset($_COOKIE['abp']) ? 'cookie' : 'nocookie'));
+}
 add_filter('comment_flood_filter', '__return_false');
 if (defined('WPT_REST_ANON_COMMENTS')) {
     add_filter('rest_allow_anonymous_comments', '__return_true');

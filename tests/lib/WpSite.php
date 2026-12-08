@@ -440,6 +440,13 @@ final class WpSite
         return array_values(array_filter($this->log(), static fn($r) => ($r['why'] ?? '') === $why));
     }
 
+    /** A static file in the WordPress root (served as-is by php -S / nginx): test pages for a real browser. */
+    public function writeCoreFile(string $name, string $content): string
+    {
+        file_put_contents($this->core . '/' . $name, $content);
+        return '/' . $name;
+    }
+
     /** Lines the test mu-plugin recorded (check_password, search-query:<s>). @return list<string> */
     public function spy(): array
     {
