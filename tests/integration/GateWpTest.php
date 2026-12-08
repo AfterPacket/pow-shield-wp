@@ -254,3 +254,19 @@ T::test('the challenge page: no-cache constants and headers, nonce CSP, Vary: Co
         T::contains('/wp-admin/admin-ajax.php?action=pow_shield_verify', str_replace('\\/', '/', $r['body']));
     });
 });
+
+T::test('W12: the page gate runs BEFORE the main query and before template_redirect handlers (WooCommerce wc-ajax, redirect plugins); the old plugin gated after both', function () {
+    tw_site([], function (WpSite $s) {
+        $c = new Client($s->port);
+        $s->spyReset();
+        foreach (['/hello-pow/', '/?s=unicorn', '/?author=1', '/?page_id=2', '/?p=1', '/category/uncategorized/', '/?wc-ajax=get_refreshed_fragments'] as $u) {
+            T::ok(tg_challenge($c->get($u)), "$u is challenged");
+        }
+        T::eq([], $s->spy(), 'nothing ran: no WP_Query (main query), no template_redirect handler: ' . implode(',', $s->spy()));
+        // positive control: with a pass both do run
+        $c->passGate('/hello-pow/');
+        $s->spyReset();
+        T::contains('Searchable-unicorn-text', $c->get('/hello-pow/')['body']);
+        T::ok($s->spyCount('main-query') === 1 && $s->spyCount('template_redirect-0') === 1, 'the spies work: ' . implode(',', $s->spy()));
+    });
+});

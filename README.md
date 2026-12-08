@@ -74,7 +74,7 @@ Each class can be `off | monitor | enforce`.  `monitor` evaluates and logs the d
 
 ```
 visitor (no pass) ──► init (priority 0): login / xmlrpc / REST / admin-ajax / admin / any non-GET ─┐
-                  └─► template_redirect (priority 1): front-end pages ────────────────────────────┤
+                  └─► parse_request (first): front-end pages, BEFORE the main query and any template_redirect handler ─┤
                                                                                                    ▼
                           PowGate (core library): HMAC-verified pass cookie → revocation → network/TLS binding → per-cookie rate limit
                                  ├─ ok  → WordPress continues
@@ -109,6 +109,39 @@ A pass is bound to the visitor who solved the challenge, so a cookie lifted from
 * **The TLS fingerprint needs a trusted source.** Behind Cloudflare enable *Add bot protection headers* (`cf-ja4`, `cf-ja3-hash`) and set *Trusted proxies*; plain nginx/Apache do not expose JA4 without a third-party module (see the core library's `docs/`).  Headers from any other peer are discarded, so a client cannot invent a fingerprint.
 * Roaming visitors (Wi-Fi to mobile data) solve once more when their network prefix changes (about a second at tier 1).  Assistive technology and LibreWolf are unaffected: nothing here depends on a canvas, a font or an extension.
 * **Cloudflare:** when the settings page is opened through Cloudflare without *Trusted proxies*, a notice offers one click to save Cloudflare's published ranges (bundled snapshot, `includes/cloudflare-ranges.txt`) and `CF-Connecting-IP`.  Compare the snapshot with <https://www.cloudflare.com/ips/>.  Also restrict your origin firewall to Cloudflare, otherwise a visitor can talk to the origin directly.
+
+### Per-request proof-of-work for sensitive actions
+
+The pass cookie says *"this client solved a puzzle once"*.  For the actions attackers repeat thousands of times, the plugin can also ask for **fresh work for every single request**, and checks it **before** it
+touches a password, creates a user, stores a comment or runs a search query:
+
+| Action | Where | Checked at | Counted as |
+|--------|-------|------------|------------|
+| `login` | `wp-login.php` (or every account form with *Login, registration and reset PoW apply to: all*) | `authenticate`, priority 1; on an enforced failure the core credential filters are **removed**, so the password is never hashed, and a last filter overrides whatever other plugins return | failed credentials, for existing **and unknown** accounts alike |
+| `register` | `wp-login.php?action=register` | `registration_errors` | every attempt |
+| `reset` | `wp-login.php?action=lostpassword` | `lostpassword_post` | every attempt |
+| `comment` | comment form, **REST** (`rest_pre_insert_comment`, WordPress's REST API skips `preprocess_comment`), XML-RPC | `preprocess_comment` / `rest_pre_insert_comment` | every attempt |
+| `search` | `/?s=`, pretty search URLs, a POSTed `s`, and REST `?search=` | `parse_request` - before `WP_Query` | not counted (a visitor may search a lot; the base price is paid for every probe) |
+
+* **How it works for a human.** Nothing to see: when the form is submitted, `action.js` asks `admin-ajax.php?action=pow_shield_action` for a challenge *bound to the action, the network prefix, the pass-cookie id and
+  an HMAC of the account name*, solves it in a Web Worker (a fraction of a second at the base difficulty of 18 bits) and sends the form.  Without JavaScript the form cannot be sent in `enforce`.
+  A search someone opens by URL (bookmark, link) gets a tiny page that solves the work and continues by itself - and never loops: after a failed attempt it stops and says so.
+* **Difficulty is not a lock-out.** 18 bits base; +1..+5 bits with failures per network address, per *hashed* account and globally (hard cap 24).  The price is **re-evaluated at verification**, so a cheap challenge fetched
+  before a burst of failures is refused.  An unknown account escalates exactly like a real one: no user-enumeration oracle.  A soft account lock-out exists but is opt-in (`AB_ACTION_LOCKOUT`).
+* **One generic message** for every failure ("Verification failed. Please reload the page and try again."), HTTP 403 where the transport allows it; reason codes (`missing`, `replay`, `insufficient`, `account-mismatch`, ...) are only in the decision log.
+* **Rollout.** Every action starts in **`monitor`**: the work is checked and logged (`"ev":"action"`), nothing is rejected.  Read the log, then set e.g. `define('AB_ACTION_MODE_LOGIN', 'enforce');` or use the settings page.
+* **API clients** (REST comments, REST `?search=`, opted-in XML-RPC) cannot run a browser script: `POST admin-ajax.php?action=pow_shield_action` with `pow_act=comment` returns `{token, bits}`; solve SHA-256(`token`.`counter`) to `bits` leading zero bits
+  (the bundled `solver.js` shows the rule) and send `X-PoW-Token` / `X-PoW-Counter` headers with the request.
+* **Other forms** (WooCommerce, membership plugins ...): add them with the filter - the form needs the account field's *name* (or `""` for none):
+  ```php
+  add_filter( 'pow_shield_action_forms', function ( array $forms, string $where ) {
+      $forms[] = [ 'selector' => 'form.woocommerce-form-login', 'action' => 'login', 'account' => 'username' ];
+      return $forms;
+  }, 10, 2 );
+  ```
+  and select *all* under *Login, registration and reset PoW apply to*.  Test in `monitor` first.
+* **Limits (honest).**  An agent that drives a real browser pays the price like anybody else - the aim is that **every guess, every probe and every sign-up costs CPU**, not that an automated client is impossible.  XML-RPC and REST logins can never carry the work (keep XML-RPC off).
+  Multisite sign-up screens (`wp-signup.php`) are not covered.  Visitors without JavaScript cannot log in, register, comment or search in `enforce`.
 
 ### Secrets
 

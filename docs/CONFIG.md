@@ -38,5 +38,17 @@ Computed (no UI; override with constants): `AB_VERIFY_URL` (`admin-ajax.php?acti
 | `AB_MAX_REBINDS` | 4 | rebinds before the cookie id is revoked |
 | `AB_STRICT_RATE_PCT` | 50 | per-cookie limit (percent) when a bound fingerprint cannot be checked |
 
-Sensitive actions and behavioural detection settings are documented with their features (sections *Identity binding*, *Sensitive actions*, *Behavioural detection* of the settings page and of the core
+### Sensitive actions
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `AB_ACTION_MODE_LOGIN` / `_REGISTER` / `_RESET` / `_COMMENT` / `_SEARCH` | monitor | `off|monitor|enforce` per action (`AB_ACTION_MODE` sets all) |
+| `AB_ACTION_BITS_BASE` (and `_<ACTION>`) | 18 | base difficulty; `AB_ACTION_BITS_MAX` (24) caps the escalation, `AB_BITS_MIN` is the floor |
+| `AB_ACTION_TTL` | 120 | challenge lifetime (hard cap 120 s) |
+| `AB_ACTION_FAIL_WINDOW` | 900 | seconds a counted attempt keeps the price raised |
+| `AB_ACTION_LOCKOUT`, `AB_LOCKOUT_FAILS`, `AB_LOCKOUT_SECONDS` | off, 10, 300 | opt-in soft account lock-out (generic message) |
+| `AB_ACTION_CHALLENGE_RATE` | 60 | challenges per minute per client address |
+| `AB_WP_LOGIN_CONTEXT` | wp-login | `wp-login`: only the wp-login.php screen; `all`: every form post that reaches `wp_signon()` / `register_new_user()` / `retrieve_password()` (those forms must load action.js: filter `pow_shield_action_forms`) |
+
+Behavioural detection settings are documented with their features (sections *Identity binding*, *Sensitive actions*, *Behavioural detection* of the settings page and of the core
 library's `docs/CONFIG.md`).

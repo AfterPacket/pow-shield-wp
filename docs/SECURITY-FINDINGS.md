@@ -18,7 +18,8 @@
 | W8 cookie domain from `Host` | Low | `class-pow-core.php::rest_verify()` derives `Domain` from `$_SERVER['HTTP_HOST']` | Yes (code) | domain only when the request host is the site's home host or its `www.` variant | `SettingsStoreTest`, `GateWpTest :: (i)` | **Fixed** |
 | W9 verify endpoint unthrottled | Low | REST `permission_callback => __return_true`, no per-IP limit | Yes (code) | `AB_VERIFY_RATE` per IP | core `EmbedderTest` | **Fixed** |
 | W10 reflected XSS in the challenge page (PHP F11) | - | `json_encode($target, JSON_UNESCAPED_SLASHES)` | **Not exploitable through a browser**: `$target` comes from the raw `REQUEST_URI`, so `<`/`>` stay percent-encoded (`%3C`); the PHP project's variant came from decoded query parameters | hardened anyway: `JSON_HEX_*` + nonce CSP | core `RiskTest :: F11` | **Hardened** |
-| W11 `wp_magic_quotes` | Low | superglobals are slashed by WordPress | new | the gate builds its request from un-slashed copies | `GateWpTest` | **Fixed** |
+| W11 `wp_magic_quotes` | Low | superglobals are slashed by WordPress (after the plugins are loaded, before `setup_theme`) | **Yes, test:** a User-Agent with `'`, `"` or `\` is slashed when plugins see it; mutation-checked (without `wp_unslash` the bound UA hash is wrong) | the gate un-slashes only when the quotes have been applied (canary in `$_SERVER`), so a `plugins_loaded` handler (the beacon) is not double-unslashed | `IdentityWpTest :: W11` | **Fixed** |
+| W12 gate ran after the query | Medium | `class-pow-core.php` (1.0.3): `add_action("template_redirect", [..., "maybe_challenge"], 1)`; login at `login_init`@0 | **Yes (code + test):** `template_redirect` fires after `WP::main()` has run the main query, and handlers hooked at priority 0 (WooCommerce's `wc-ajax`, redirect plugins) run before a priority-1 gate.  Mutation-checked: with the new hook removed the test sees `main-query` and `template_redirect-0` run for an unauthenticated visitor | pages are gated at `parse_request` (first priority), the earliest hook with WordPress's own parsed query variables; `template_redirect` stays as a fallback for requests that skip `parse_request` | `GateWpTest :: W12` | **Fixed** |
 
 Reproduction (original code, stubbed WordPress functions):
 
@@ -54,4 +55,31 @@ Stealing a valid pass cookie used to be enough to impersonate a visitor from any
 **Limits (honest).**  The TLS binding is only as good as its source: without Cloudflare's bot-protection headers (or a server module) there is nothing to compare and the plugin falls back to the network prefix.  Anything that can drive a real browser (or replay its
 exact TLS stack) keeps its own identity and simply solves its own challenge; binding makes *sharing and stealing* expensive, it does not make a determined, per-identity agent impossible.  Roaming users pay one extra solve per network change.
 
-Items 3-4 (per-request PoW, behavioural detection) are new defences; their notes and the residual risks are appended as they land.
+## Item 3 - per-request proof-of-work for sensitive actions (new defence, not a finding)
+
+Solving the gate once used to be enough for unlimited password guesses, sign-ups, comments and searches.  Now each of those requests brings its own work (action, network prefix, pass-cookie id and account bound; single use; difficulty re-evaluated at verification).
+
+| Claim | Test | Result |
+|-------|------|--------|
+| the work is checked **before** the password: refused attempts (no work, replay, another account's work, another action's work, tampered token) never reach `check_password` (spied by a must-use plugin), the right password with no work does not log in | `ActionWpTest :: login (enforce)` | pass |
+| the refusal message is the same for existing and unknown accounts; the log holds reason codes only, never the account name or password | same | pass |
+| difficulty rises with failures per address and per hashed account, **identically** for a real and an unknown account; a stale cheap challenge is `insufficient`; a successful login resets the account's price | `ActionWpTest :: login: difficulty rises ...` | pass |
+| opt-in soft lock-out pauses an account with the generic message and without checking the password | `ActionWpTest :: login: opt-in soft lock-out` | pass |
+| monitor evaluates/logs and never rejects; off removes the script and the challenge | `ActionWpTest :: modes` | pass |
+| challenge endpoint: POST only, no cross-site, unknown action refused, per-address rate limit, reachable without a pass, bound to the pass-cookie id when there is one, account only as an HMAC tag, `action` POST field is not the action | `ActionWpTest :: challenge endpoint` | pass |
+| registration: no work = no user; every attempt raises the price; work fetched for another account refused | `ActionWpTest :: registration` | pass |
+| password reset: no work = no reset key | `ActionWpTest :: password reset` | pass |
+| comments: form and **REST** (WordPress's REST API inserts with `wp_insert_comment()` and skips `preprocess_comment`; found by this test) need work; replays refused; nothing stored without work | `ActionWpTest :: comments` | pass |
+| search: refused before `WP_Query` runs (spied: no main search query), interstitial for browsers, 403 JSON for scripts, empty search gated, a failed attempt never loops, later pages of the *paid* search are free, another term is not, pretty URLs, REST `?search=` on posts/users/search, POSTed `s` | `ActionWpTest :: search ...` | pass |
+| forms are wired through script-tag attributes only (no inline script: strict CSP), comment/search forms bind no account, logged-in users and disabled actions get nothing | `ActionWpTest :: the forms get action.js` | pass |
+| the real `action.js` (node DOM stub) configured by the markup this plugin prints produces work WordPress accepts | `ActionWpTest :: action.js` | pass |
+| a later `authenticate` filter that returns a user cannot override an enforced refusal | `ActionWpTest :: the login choke point` | pass |
+
+**Limits (honest).**
+* An agent that drives a real browser pays the price like anybody else.  The goal is cost per guess / probe / sign-up, not impossibility; the ladder is capped at 24 bits, so a determined attacker with CPU keeps going.
+* XML-RPC and REST *logins* (application passwords, `system.multicall`) cannot carry the work: keep XML-RPC off (default).  Multisite sign-up (`wp-signup.php`) and third-party forms are not covered unless added with the `pow_shield_action_forms` filter.
+* Code that runs before `init` priority 0 (`plugins_loaded` handlers, must-use plugins) is not gated by the `init` stage; front-end pages are gated at `parse_request`.
+* Counting every comment / registration / reset attempt means a *busy* network address (an office behind one NAT) can see up to +5 bits after about ten attempts per 15 minutes.  `AB_ACTION_BITS_MAX` lowers the ceiling.
+* Visitors without JavaScript cannot use the protected forms in `enforce`.
+
+Item 4 (behavioural detection) is a new defence; its notes and the residual risks are appended as it lands.

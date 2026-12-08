@@ -21,6 +21,8 @@ PoW Shield makes automation pay for access instead of asking visitors to prove t
 * Exemptions are decided on the canonical path, never by a substring of the URL. The 1.x bypasses are gone (`/?x=/wp-json/`, `interim-login`, blanket REST / admin-ajax / XML-RPC / POST exemptions). XML-RPC is opt-in.
 * Atomic, bounded state (object cache, APCu or a dedicated table)
 * A weak POW_SHIELD_SECRET in wp-config.php is ignored, never an outage
+* Per-request proof-of-work for login, registration, password reset, comments and search: the work is verified before the password is checked, a user is created, a comment is stored or a search query runs (starts in monitor mode)
+* Front-end pages are gated before WordPress runs its main query
 * Behind Cloudflare: trusted-proxy handling so the real client address is used
 * Privacy: the decision log stores only reason codes and daily-rotating hashed IPs
 

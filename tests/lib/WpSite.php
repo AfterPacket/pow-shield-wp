@@ -106,6 +106,8 @@ final class WpEnv
         copy($root . '/tests/site/install.php', $dst . '/pow-test-install.php');
         copy($root . '/tests/site/eval.php', $dst . '/pow-test-eval.php');
         copy($root . '/tests/site/echo.php', $dst . '/pow-test-echo.php');
+        @mkdir($dst . '/wp-content/mu-plugins', 0775, true);
+        copy($root . '/tests/site/mu-spy.php', $dst . '/wp-content/mu-plugins/pow-test-spy.php');
         return self::$core = $dst;
     }
 
@@ -248,6 +250,7 @@ final class WpSite
             'WPT_DB_HOST' => WpEnv::dbHost() . ':' . WpEnv::dbPort(), 'WPT_URL' => $this->url,
             'WPT_CONSTANTS' => (string)json_encode(array_filter(array_merge($base, array_map(static fn($v) => $v === null ? null : (is_bool($v) ? ($v ? '1' : '0') : (string)$v), $constants)), static fn($v) => $v !== null)),
             'WPT_DEBUG_LOG' => $this->dir . '/debug.log',
+            'WPT_SPY_FILE' => $this->dir . '/spy.log',
             'WPT_OPTIONS' => (string)json_encode($options),
         ]);
         if ($options) {                                    // settings saved through the plugin's settings API (needs WordPress once)
@@ -349,6 +352,22 @@ final class WpSite
     public function logWhy(string $why): array
     {
         return array_values(array_filter($this->log(), static fn($r) => ($r['why'] ?? '') === $why));
+    }
+
+    /** Lines the test mu-plugin recorded (check_password, search-query:<s>). @return list<string> */
+    public function spy(): array
+    {
+        return array_values(array_filter(array_map('trim', @file($this->dir . '/spy.log') ?: [])));
+    }
+
+    public function spyReset(): void
+    {
+        @file_put_contents($this->dir . '/spy.log', '');
+    }
+
+    public function spyCount(string $prefix): int
+    {
+        return count(array_filter($this->spy(), static fn(string $l): bool => strpos($l, $prefix) === 0));
     }
 
     public function debugLog(): string

@@ -11,6 +11,15 @@
  *      failure counter; the server stores/handles it as an HMAC, never as plaintext),
  *   2. solves it in a Web Worker (<base>/solver.js); falls back to short main-thread slices if Workers are unavailable,
  *   3. fills pow_token / pow_counter and submits the form again (keeping the clicked submit button).
+ * Embedder attributes on the <script> tag (all optional; the WordPress plugin uses them):
+ *   data-endpoint="URL"        where to fetch the challenge from (default <base>/action.php)
+ *   data-solver="URL"          the Web Worker solver (default <base>/solver.js)
+ *   data-action-param="name"   name of the POST field that carries the action (default "action"; WordPress admin-ajax uses
+ *                              "action" itself to select its handler, so the plugin sends "pow_act")
+ *   data-forms='[{"selector":"#loginform","action":"login","account":"log","autosubmit":false}]'
+ *                              forms that cannot carry data-* attributes (same as window.PowActionForms, but needs no inline script, so
+ *                              it works under a strict Content-Security-Policy).  "account":"" = no account binding at all.
+ * Form attributes: data-pow-action, data-pow-account (empty = bind no account), data-pow-autosubmit (run the check once the page is ready).
  * Accessibility: progress is announced through a role="status" aria-live="polite" element, nothing is time-boxed for the user,
  * no images/puzzles are involved, and the submit buttons are only marked aria-disabled while the (short) work runs.
  */
@@ -22,6 +31,7 @@
   // Embedders (WordPress) point these at their own URLs instead of <base>/action.php and <base>/solver.js
   var ENDPOINT = (script && script.getAttribute('data-endpoint')) || (BASE + '/action.php');
   var SOLVER = (script && script.getAttribute('data-solver')) || (BASE + '/solver.js');
+  var ACTION_PARAM = (script && script.getAttribute('data-action-param')) || 'action';
   var ACCOUNT_FIELDS = ['username', 'user_login', 'log', 'user', 'login', 'email', 'user_email'];
 
   function field(form, name) {
@@ -42,6 +52,7 @@
 
   function accountOf(form) {
     var wanted = form.getAttribute('data-pow-account');
+    if (wanted === '') return '';                                                // explicitly empty: this form binds no account
     var names = wanted ? [wanted] : ACCOUNT_FIELDS;
     for (var i = 0; i < names.length; i++) {
       var el = field(form, names[i]);
@@ -72,7 +83,7 @@
 
   function fetchChallenge(action, account) {
     var body = new URLSearchParams();
-    body.set('action', action);
+    body.set(ACTION_PARAM, action);
     if (account) body.set('acct', account);
     return fetch(ENDPOINT, {
       method: 'POST',
@@ -167,19 +178,41 @@
     });
   }
 
+  function listedForms() {
+    var out = [];
+    var raw = script && script.getAttribute('data-forms');
+    if (raw) {
+      try { var parsed = JSON.parse(raw); if (parsed && parsed.length) out = out.concat(parsed); } catch (e) { /* ignore a malformed attribute */ }
+    }
+    var cfg = window.PowActionForms;
+    if (cfg && cfg.length) out = out.concat(cfg);
+    return out;
+  }
+
   function init() {
     // forms that cannot carry data-* attributes (WordPress core login/registration/comment forms) are listed by the
-    // embedder:  window.PowActionForms = [{selector:'#loginform', action:'login', account:'user_login'}, ...]
-    var cfg = window.PowActionForms || [];
+    // embedder:  <script data-forms='[...]'> or window.PowActionForms = [{selector:'#loginform', action:'login', account:'user_login'}, ...]
+    var cfg = listedForms();
     for (var c = 0; c < cfg.length; c++) {
       var found = document.querySelectorAll(cfg[c].selector);
       for (var k = 0; k < found.length; k++) {
         found[k].setAttribute('data-pow-action', cfg[c].action);
-        if (cfg[c].account) found[k].setAttribute('data-pow-account', cfg[c].account);
+        if (cfg[c].account !== undefined && cfg[c].account !== null) found[k].setAttribute('data-pow-account', cfg[c].account);
+        if (cfg[c].autosubmit) found[k].setAttribute('data-pow-autosubmit', '');
       }
     }
     var forms = document.querySelectorAll('form[data-pow-action]');
-    for (var i = 0; i < forms.length; i++) attach(forms[i]);
+    for (var i = 0; i < forms.length; i++) {
+      attach(forms[i]);
+      if (forms[i].getAttribute('data-pow-autosubmit') !== null) autosubmit(forms[i]);
+    }
+  }
+
+  function autosubmit(form) {
+    // an interstitial page (a GET that needs work): run the check as soon as the page is ready; the form then re-submits itself
+    setTimeout(function () {
+      if (typeof form.requestSubmit === 'function') form.requestSubmit(); else form.submit();
+    }, 0);
   }
 
   window.PowAction = { attach: attach, init: init, solve: solve, fetchChallenge: fetchChallenge };

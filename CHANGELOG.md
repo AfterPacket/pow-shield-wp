@@ -5,6 +5,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/).  No version is tagged o
 
 ## [2.0.0-dev] - Unreleased (branch `dev`)
 
+### Item 3 - Per-request proof-of-work for sensitive actions
+
+#### Added
+- `Pow_Shield_Actions`: challenge endpoint `admin-ajax.php?action=pow_shield_action` (`pow_act`, `acct`), verification for login (`authenticate`@1; refusals remove the core credential filters and override later filters, so the password is never hashed),
+  registration, password reset, comments (`preprocess_comment` **and** `rest_pre_insert_comment`), search (`parse_request`, before `WP_Query`; interstitial for browsers, 403 JSON for scripts; later pages of a paid search free; REST `?search=` through `rest_pre_dispatch`).
+  API clients send `X-PoW-Token` / `X-PoW-Counter` headers.  Modes per action (`AB_ACTION_MODE_*`, default `monitor`), generic failure message, opt-in soft lock-out.
+- `action.js` is wired through its own script tag (`data-endpoint`, `data-solver`, `data-action-param="pow_act"`, `data-forms`): no inline script, CSP friendly.  Filter `pow_shield_action_forms` adds other forms.
+- Tests: `ActionWpTest` (13 tests on a real WordPress, incl. the real `action.js` in a DOM stub, a must-use spy plugin proving what did NOT run), `W12`.
+
+#### Changed
+- **Front-end pages are gated at `parse_request`** (before the main query and before `template_redirect` handlers); `template_redirect` is a fallback (W12).
+- `request()` un-slashes `$_SERVER` / `$_COOKIE` only after `wp_magic_quotes()` has run (canary), fixing double-unslashing in `plugins_loaded` handlers (W11).
+- Setting `AB_WP_LOGIN_CONTEXT` applies to login, registration and reset.
+
 ### Item 2 - Identity binding
 
 #### Added

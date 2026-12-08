@@ -21,6 +21,8 @@ MariaDB on a throw-away data directory works well: `mariadb-install-db --datadir
 | (c) other IP prefix re-challenged | `GateWpTest :: (c)` |
 | (c)/(d) other network / other TLS fingerprint re-challenged | `GateWpTest :: (c)`, `IdentityWpTest :: (d)`, `rebinding`, `JA3 fallback`, `untrusted fingerprint sources` |
 | trusted proxies, UA binding under `wp_magic_quotes`, Cloudflare helper | `IdentityWpTest :: trusted proxies`, `W11`, `Cloudflare` |
+| per-request PoW: login / register / reset / comment (form + REST) / search (form, URL, REST) | `ActionWpTest` |
+| the gate runs before the main query (W12) | `GateWpTest :: W12` |
 | (e) exemption bypass attempts stay gated | `GateWpTest :: F7 …` (3), exclusions test |
 | (i) human flow within the target time | `GateWpTest :: (i)` |
 | (j) solve time per tier | `JsSolverTest :: (j)` |
