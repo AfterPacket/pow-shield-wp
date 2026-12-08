@@ -22,6 +22,7 @@ PoW Shield makes automation pay for access instead of asking visitors to prove t
 * Atomic, bounded state (object cache, APCu or a dedicated table)
 * A weak POW_SHIELD_SECRET in wp-config.php is ignored, never an outage
 * Per-request proof-of-work for login, registration, password reset, comments and search: the work is verified before the password is checked, a user is created, a comment is stored or a search query runs (starts in monitor mode)
+* Behavioural detection: honeypot decoy paths (also in robots.txt), a same-origin asset beacon, request velocity, 404 ratio, default-tool User-Agents; signals fold into one score and a cookie that reaches it is revoked (starts in monitor mode)
 * Front-end pages are gated before WordPress runs its main query
 * Behind Cloudflare: trusted-proxy handling so the real client address is used
 * Privacy: the decision log stores only reason codes and daily-rotating hashed IPs
@@ -42,6 +43,9 @@ No - feeds are exempt by default (decided by WordPress itself).
 
 = Will logged-in users be challenged? =
 No - logged-in users are never gated.
+
+= Will search engines index my site? =
+Not while every page is gated: crawlers cannot solve a puzzle. Bypass the gate for verified crawlers at your CDN (e.g. Cloudflare verified bots), or exempt specific paths with "Excluded paths". User-Agent allow-lists are not offered because they are trivially spoofed.
 
 = Do I need to change my web server configuration? =
 No. The plugin works at the PHP level on Apache and nginx.

@@ -28,6 +28,10 @@ the library to WordPress.
 - **Atomic, bounded state**: persistent object cache, APCu, or a dedicated table with a primary key (`INSERT IGNORE` / `LAST_INSERT_ID` counters) — not one transient per key
 - A weak `POW_SHIELD_SECRET` in `wp-config.php` is **ignored** (and flagged), never used and never an outage; secrets are always ≥ 256 bits
 - Fixed: open redirect via `/\host`, UA-controlled difficulty discount, per-IP state behind Cloudflare, cookie domain taken from the Host header
+- **Front-end pages are gated before WordPress runs its main query** (`parse_request`), not after it and after the `template_redirect` handlers like 1.x
+- **Identity binding**: network prefix, optional TLS fingerprint; stolen or shared cookies cost a harder solve, a cookie that keeps moving is revoked; Cloudflare / trusted-proxy handling
+- **Per-request proof-of-work** for login (checked *before* the password), registration, password reset, comments (form **and** REST) and search (before `WP_Query`); difficulty rises with failures, never reveals whether an account exists
+- **Behavioural detection and revocation**: honeypot decoy paths, asset-ratio beacon, velocity, 404 ratio, default-tool User-Agents, one folded score per cookie id (everything starts in `monitor`)
 - Schema-driven settings page; every setting is also an `AB_*` constant for `wp-config.php`
 - Challenge page: nonce-based CSP (no `unsafe-inline`), Web Worker solver, version in the footer, `DONOTCACHE*` + CDN `no-store` headers
 
@@ -143,6 +147,30 @@ touches a password, creates a user, stores a comment or runs a search query:
 * **Limits (honest).**  An agent that drives a real browser pays the price like anybody else - the aim is that **every guess, every probe and every sign-up costs CPU**, not that an automated client is impossible.  XML-RPC and REST logins can never carry the work (keep XML-RPC off).
   Multisite sign-up screens (`wp-signup.php`) are not covered.  Visitors without JavaScript cannot log in, register, comment or search in `enforce`.
 
+### Behavioural detection and revocation
+
+Passing the puzzle once is not a licence to behave like a scanner.  Every request of a verified pass is scored; signals fold into **one score per cookie id**, and a cookie whose *enforced* points reach `AB_REVOKE_SCORE` (default 80) is **revoked server-side** and forced to the hardest challenge
+(or answered with 403: `AB_REVOKE_ACTION=block`) for `AB_REVOKE_TTL`.  No fingerprinting, no third parties; the identity is the random pass-cookie id and everything in the log is a daily-rotating hash.
+
+| Signal | What it sees | Points | Notes |
+|--------|--------------|--------|-------|
+| **Honeypot paths** | a request for `/.env`, `/.git`, `/backup.sql`, `/internal-backup` ... (canonical path, segment-aware; real files are never decoys) | revokes at once (enforce) | plain `404 Not Found.`, the address is blocked for `AB_HONEYPOT_BLOCK_TTL`; also for cookie-less scanners; WordPress's rewrite already sends non-existent paths to `index.php` |
+| robots.txt decoy + hidden link | the decoy paths are added to WordPress's `User-agent: *` group; an optional off-screen `aria-hidden`, `tabindex="-1"` link (`AB_HONEYPOT_INJECT`) | - | well-behaved crawlers stay away; humans, keyboards and screen readers never reach the link |
+| **Asset-ratio beacon** | many page loads, no beacon: every HTML navigation carries `Link: </?pow_shield_beacon=TOKEN>; rel=preload; as=image`, a browser fetches it by itself | 30 / 15 | the token carries no visitor data and is hourly-bucketed (CDN-cache safe); do not enforce for pages a CDN caches per URL |
+| Velocity | more than `AB_VELOCITY_MAX` gated requests in `AB_VELOCITY_WINDOW` seconds | 25 | |
+| 404 ratio | at least `AB_RATIO404_MIN` gated responses, `AB_RATIO404_PCT`% of them 404 | 35 | WordPress's own 404 pages |
+| Default-tool User-Agents | `python-requests`, `curl/`, `sqlmap`, `nuclei`, `HeadlessChrome` ... | 30 / 20 | **scored, never blocked**; only an **empty** User-Agent is refused, and only in `enforce` |
+
+* **Every signal starts in `monitor`**: evaluated and logged (`"ev":"monitor"`, and `would-revoke` once the combined monitor points would have crossed the threshold), the response never changes.  Switch one signal at a time to `enforce` after reading the log.
+* **Humans are not locked out.**  A revoked cookie costs one harder solve, never a ban (except the honeypot's address block, which only a request for a path that does not exist can trigger).  Logged-in users are never gated, so they never trip a signal; static assets are not seen by PHP and are not counted.
+* **Honeypot routing.**  If your web server answers those paths itself (an nginx `location ~ /\.` deny rule, an Apache `FilesMatch "^\."` rule) the request never reaches WordPress and the decoy cannot fire - remove the rule for the decoy paths or accept that.
+* **Honest limits.**  An agent that fetches the beacon, keeps a human pace, uses a browser User-Agent and never touches a decoy is not detected by any of this - it pays the PoW price like anybody else.  The beacon relies on browsers honouring `Link: rel=preload`.  Reference and tuning: [`docs/DETECTION.md`](docs/DETECTION.md).
+
+### Search engines, monitors and webhooks
+
+The gate challenges **every** anonymous client, including search-engine crawlers, uptime monitors and webhook senders: none of them can solve a puzzle.  Exempt what must stay reachable with *Excluded paths* (`/wp-json/jetpack`, `/webhooks/stripe`, `/?wc-api=` is a query string and cannot be excluded: exclude the path that handles it).
+To let crawlers index the site, bypass the gate for **verified** crawlers at the edge (Cloudflare "verified bots" skip rules) - never by User-Agent in the plugin, which is trivially spoofed.
+
 ### Secrets
 
 `POW_SHIELD_SECRET` / `POW_SHIELD_SECRET_PREV` in `wp-config.php`, or *Rotate secret* in the settings (the previous secret stays valid for **one** rotation so passes keep working).
@@ -152,6 +180,20 @@ Tokens and cookies use HMAC-SHA-256 with HKDF sub-keys; nothing asymmetric is us
 
 JSON Lines in `wp-content/pow-shield-logs-<hash>/` (unguessable name, `.htaccess` deny): `ts`, `ev`, `why` (reason code), `ipp`/`cidh` (HMAC hashes with a **daily-rotating** key), canonical path.
 No raw IPs, User-Agents, cookies, query strings or usernames; 7 days retention (`AB_LOG_RETENTION_DAYS`).  Reason codes: `no-cookie`, `cookie-sig|typ|alg|expired|legacy`, `ipb-mismatch`, `revoked`, `cid-rate`, …
+
+## Apache and nginx
+
+The gate is plain PHP inside WordPress, so **nothing has to be configured in the web server** and it behaves the same on Apache (`mod_php`, PHP-FPM) and nginx (PHP-FPM).  What the server does matter for:
+
+| | Apache | nginx |
+|---|--------|-------|
+| WordPress rewrite (pretty permalinks, decoy paths reach `index.php`) | `.htaccess` from WordPress | `try_files $uri $uri/ /index.php?$args;` |
+| Real client address (only if you are **not** using *Trusted proxies*) | `mod_remoteip` (`RemoteIPHeader`, `RemoteIPTrustedProxy`) | `ngx_http_realip_module` (`set_real_ip_from`, `real_ip_header`) |
+| Decision-log directory `wp-content/pow-shield-logs-<hash>/` (unguessable name, `.htaccess` deny, `index.php`) | the `.htaccess` is honoured | **`.htaccess` is ignored**: add `location ~* /pow-shield-logs-[0-9a-f]+/ { deny all; }` or point `AB_LOG_DIR` outside the web root |
+| Dotfile / `.sql` deny rules | `FilesMatch` rules answer before WordPress: decoys on those paths cannot fire | `location ~ /\.` deny rules answer before WordPress: same |
+| Server-side page caches | `mod_cache`, Varnish | `fastcgi_cache`, `proxy_cache` |
+
+A cache that answers **before PHP runs** hands cached HTML to every client, with or without a pass.  Do not cache anonymous pages there, or accept that cached pages are public; everything that is not cached (search, forms, login, REST, AJAX, uncached pages) stays gated.
 
 ## Caching plugins and CDNs
 
@@ -165,6 +207,8 @@ accept that cached pages are public.  Clear page caches once after upgrading.
 - **403 `pow-required` on a REST/AJAX call that worked before** — it is gated now.  Visitors with a pass are fine; exempt machine clients with *Excluded paths* or put the class in monitor first.
 - **Jetpack / WordPress mobile app / pingbacks** — tick *Allow XML-RPC* (exact `/xmlrpc.php` only) and exempt `/wp-json/jetpack`.
 - **Everything is gated for logged-in admins?** — it is not: logged-in users are never gated.  If you see the challenge while logged in, the cookie did not arrive (SameSite/Secure on a mixed http/https site).
+- **"Verification failed. Please reload the page and try again."** on a login / comment / search — the action work was missing, reused, too cheap for the current difficulty or bound to another account.  Reload (a fresh challenge is fetched on submit); with JavaScript blocked the protected forms cannot be used in `enforce`.  The decision log's reason code (`missing`, `replay`, `insufficient`, `account-mismatch`, ...) says which.
+- **A search opens a page that says "Running a short security check…"** — that is the search work being solved by itself; it continues in a moment.  If it stops with an error, the work was refused: use the search form on the site.
 - **Weak secret warning** — the `POW_SHIELD_SECRET` constant is shorter than 256 bits or looks like a placeholder; it is ignored until you fix it.
 
 ## Tests
@@ -183,7 +227,7 @@ See [`tests/README.md`](tests/README.md).  Missing pieces make the integration t
 
 ## Documentation
 
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/MIGRATION.md`](docs/MIGRATION.md) · [`docs/SECURITY-FINDINGS.md`](docs/SECURITY-FINDINGS.md) ·
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/DETECTION.md`](docs/DETECTION.md) · [`docs/MIGRATION.md`](docs/MIGRATION.md) · [`docs/SECURITY-FINDINGS.md`](docs/SECURITY-FINDINGS.md) ·
 [`CHANGELOG.md`](CHANGELOG.md) · core library docs: [pow-shield-php](https://github.com/AfterPacket/pow-shield-php)
 
 ## License

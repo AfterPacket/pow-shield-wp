@@ -227,8 +227,8 @@ T::test('trusted proxies: a client-IP header is believed ONLY from a trusted pee
     });
 });
 
-T::test('W11: WordPress slashes $_SERVER and $_COOKIE (wp_magic_quotes); the gate binds the pass to the REAL User-Agent', function () {
-    tw_site([], function (WpSite $s) {
+T::test('W11: WordPress slashes $_SERVER and $_COOKIE (wp_magic_quotes); the gate binds the pass to the REAL User-Agent - before and after the quotes are applied', function () {
+    tw_site(['WPT_SPY_UA' => '1'], function (WpSite $s) {
         $ua = 'Mozilla/5.0 (X11; O\'Brien "quoted" back\\slash) Firefox/128.0';
         $c = new Client($s->port, '198.51.100.7', $ua);
         // non-vacuity: WordPress really does hand slashed copies to plugins (wp_magic_quotes), this is what the gate must undo
@@ -244,6 +244,17 @@ T::test('W11: WordPress slashes $_SERVER and $_COOKIE (wp_magic_quotes); the gat
         $c2 = new Client($s->port, '198.51.100.7', $ua . ' changed');
         $c2->jar['abp'] = $c->jar['abp'];
         T::ok(tg_challenge($c2->get(IW_PAGE)), 'a different UA does not');
+        // request() is called at plugins_loaded (quotes NOT applied yet: a handler like the beacon runs here) and at init (applied)
+        $seen = ['ua-plugins_loaded:' => 0, 'ua-init:' => 0];
+        foreach ($s->spy() as $line) {
+            foreach ($seen as $prefix => $n) {
+                if (strpos($line, $prefix) === 0 && base64_decode(substr($line, strlen($prefix))) === $ua) {
+                    $seen[$prefix]++;
+                }
+            }
+        }
+        T::ok($seen['ua-plugins_loaded:'] >= 1, 'at plugins_loaded request() reports the real UA (no double un-slashing): ' . json_encode($s->spy()));
+        T::ok($seen['ua-init:'] >= 1, 'and at init, after the quotes were applied');
     });
 });
 

@@ -29,6 +29,7 @@ define('POW_SHIELD_URL', plugin_dir_url(__FILE__));
 require_once POW_SHIELD_DIR . 'includes/class-pow-settings.php';
 require_once POW_SHIELD_DIR . 'includes/class-pow-core.php';
 require_once POW_SHIELD_DIR . 'includes/class-pow-actions.php';
+require_once POW_SHIELD_DIR . 'includes/class-pow-detect.php';
 require_once POW_SHIELD_DIR . 'includes/class-pow-admin.php';
 
 add_action('plugins_loaded', ['Pow_Shield_Core', 'init'], 1);

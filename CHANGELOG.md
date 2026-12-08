@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/).  No version is tagged o
 
 ## [2.0.0-dev] - Unreleased (branch `dev`)
 
+### Item 4 - Behavioural detection and revocation
+
+#### Added
+- Detection and revocation on WordPress: honeypot decoy paths (revoke the cookie, plain 404, block the address), asset-ratio beacon (`Link: rel=preload` + `/?pow_shield_beacon=` answered at `plugins_loaded`, before the gate), velocity, 404 ratio (recorded by a shutdown hook; WordPress's
+  `status_header(404)` is what `http_response_code()` reports), default-tool / headless User-Agents (scored, only an empty UA is refused), one folded score per cookie id, revocation (`AB_REVOKE_*`).  All of it is the core library; `Pow_Shield_Detect` adds the robots.txt decoy (inside WordPress's `User-agent: *` group).
+- Every signal has `off|monitor|enforce` (default monitor); monitor points are tracked separately and logged (`would-revoke`).
+- Tests: `DetectWpTest` (15 tests on a real WordPress: decoy spellings, address block, logged-in exemption, hidden link, robots.txt, beacon, velocity, 404 ratio, User-Agents, folding, `block`, **a human session with every signal enforced is never revoked**, log privacy).
+- Docs: `docs/DETECTION.md`.
+
 ### Item 3 - Per-request proof-of-work for sensitive actions
 
 #### Added

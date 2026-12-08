@@ -82,4 +82,36 @@ Solving the gate once used to be enough for unlimited password guesses, sign-ups
 * Counting every comment / registration / reset attempt means a *busy* network address (an office behind one NAT) can see up to +5 bits after about ten attempts per 15 minutes.  `AB_ACTION_BITS_MAX` lowers the ceiling.
 * Visitors without JavaScript cannot use the protected forms in `enforce`.
 
-Item 4 (behavioural detection) is a new defence; its notes and the residual risks are appended as it lands.
+## Item 4 - behavioural detection and revocation (new defence, not a finding)
+
+Solving the puzzle once used to be a licence to scan.  Now a verified pass is scored on every gated request and revoked when its enforced signals add up.
+
+| Claim | Test | Result |
+|-------|------|--------|
+| (g) a honeypot hit revokes the pass cookie (enforce): plain `404 Not Found.` (not WordPress's page), tier-3 challenge afterwards, a new cookie id after solving, the offender's network starts higher, other networks unaffected, logged with reason codes | `DetectWpTest :: (g) honeypot hit REVOKES` | pass |
+| the address is blocked for the TTL (also cookie-less scanners); **ten spellings** (`/.ENV`, `//.env`, `/%2eenv`, `/.env/`, `/./.env`, `/x/../.env`, sub-paths) are decoys; look-alikes (`/environment`, `/.envx`, `/a/.env`, `/backup.sql.txt`, `/.gitignore`) are not | `DetectWpTest :: (g) honeypot: by default` | pass |
+| monitor logs only (WordPress answers its own 404), off logs nothing | `DetectWpTest :: honeypot monitor` | pass |
+| logged-in users are never gated, so an editor following a link to `/.env` is not revoked or blocked | `DetectWpTest :: logged-in users` | pass |
+| hidden link (opt-in): `aria-hidden`, `tabindex=-1`, off-screen, only on navigations of pass holders; robots.txt decoy inside WordPress's own group, not when the site discourages crawlers | `DetectWpTest :: hidden honeypot link`, `robots.txt` | pass |
+| (h) a zero-beacon client is flagged on the 3rd load and revoked, a client that fetches the `Link` beacon is not; beacon endpoint: 43-byte GIF, `no-store`, no cookie, identical token for every visitor, answered before the gate, no oracle for bad tokens | `DetectWpTest :: (h)`, `beacon endpoint`, `beacon in monitor` | pass |
+| velocity, 404 ratio (WordPress 404 pages) | `DetectWpTest :: velocity`, `404 ratio` | pass |
+| tool User-Agents are scored (tier up), never blocked; only an empty one is refused, only in enforce | `DetectWpTest :: default-tool User-Agents` | pass |
+| signals fold: tool UA 30 + zero beacons 30 + burst 25 cross 80 on the 6th request although none does alone; `AB_REVOKE_ACTION=block` answers 403 | `DetectWpTest :: signals FOLD` | pass |
+| **no lock-out of humans:** 16 page views with beacon fetches, two stray 404s and robots.txt fetches under EVERY signal in enforce -> never revoked | `DetectWpTest :: a normal human session` | pass |
+| the log has reason codes and hashed ids only | `DetectWpTest :: privacy` | pass |
+
+## Residual risks (what this plugin does not and cannot do)
+
+1. **A real browser with a human pace is not detected.**  It solves the gate once per identity, the action PoW per request (cost: CPU), and trips no signal.  Everything here raises the *price*; nothing proves humanity.
+2. **Identity is cheap to multiply.**  Every new cookie is one solve (a fraction of a second at tier 0, a few seconds at tier 3); network and TLS binding stop *sharing and stealing*, not a fleet that solves for itself.
+3. **TLS binding needs a trusted source** (Cloudflare bot-protection headers or a server module); without one the plugin falls back to the network prefix and a stricter per-cookie limit.
+4. **Code that runs before `init` priority 0** (`plugins_loaded` handlers, must-use plugins) is outside the `init` stage; pages are gated at `parse_request`.  Page caches that serve HTML before WordPress loads bypass the gate entirely.
+5. **Crawlers, monitors and webhooks cannot solve puzzles.**  Exempt paths explicitly, bypass verified crawlers at the CDN.  There is no User-Agent allow-list by design.
+6. **XML-RPC and REST logins** (application passwords, `system.multicall`) cannot carry action work; XML-RPC is off by default.  Multisite sign-up (`wp-signup.php`) and third-party account forms are not covered unless added with `pow_shield_action_forms`.
+7. **Visitors without JavaScript** cannot pass the gate, log in, register, comment or search in `enforce`.
+8. **The shared-NAT price:** counting every comment/registration/reset attempt can add up to +5 bits for a busy address (`AB_ACTION_BITS_MAX` lowers the ceiling).
+9. **The Cloudflare IP list is a snapshot** (`includes/cloudflare-ranges.txt`); a stale list only means forwarded headers are ignored (treated as a normal client), never a bypass.
+10. **Not run against production, and not run on real Apache/nginx in front of WordPress:** the tests use WordPress + MariaDB + PHP's built-in server on loopback.  The web-server specific parts (rewrite rules that route decoys to `index.php`, dotfile deny rules) are described, not tested here; the core library's nginx tests cover the PHP-FPM-style path.
+11. Cookie-signing keys are symmetric (HMAC-SHA-256, HKDF sub-keys).  There is no post-quantum signature code; TLS (X25519MLKEM768) is the web server's business (see the core library's `docs/post-quantum-tls.md`).
+
+
