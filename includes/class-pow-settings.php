@@ -285,8 +285,12 @@ final class Pow_Shield_Settings
     public static function cookie_domain(): string
     {
         $home = strtolower((string)wp_parse_url(home_url(), PHP_URL_HOST));
-        $req = strtolower(explode(':', (string)($_SERVER['HTTP_HOST'] ?? ''))[0]);
-        if ($home === '' || $req === '' || filter_var($home, FILTER_VALIDATE_IP) || strpos($home, '.') === false) {
+        // a well-formed "host[:port]" only: anything else (user-info tricks, brackets, spaces) never gets a Domain attribute
+        if (!preg_match('/^([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::\d{1,5})?$/D', strtolower((string)($_SERVER['HTTP_HOST'] ?? '')), $m)) {
+            return '';
+        }
+        $req = $m[1];
+        if ($home === '' || filter_var($home, FILTER_VALIDATE_IP) || strpos($home, '.') === false) {
             return '';
         }
         $base = preg_replace('/^www\./', '', $home) ?? $home;

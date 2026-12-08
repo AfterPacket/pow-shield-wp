@@ -11,6 +11,8 @@ php tests/run.php --suite=unit                          # no WordPress needed
 php tests/run.php --suite=integration --filter=F7
 ```
 
+nginx: set `AB_TEST_NGINX=/path/to/nginx` (and keep `php-cgi` next to `php`) to run `NginxWpTest`: the same WordPress behind nginx + php-cgi (FastCGI) instead of PHP's built-in server.  Without them those tests **skip**.
+
 Requirements: PHP 8.0+ with `mysqli` (and `curl`, `mbstring`, `openssl` for WordPress), optionally `node` (runs the real `assets/js/solver.js`).  Missing pieces make the affected tests **skip**.
 MariaDB on a throw-away data directory works well: `mariadb-install-db --datadir=...; mariadbd --datadir=... --port=33061 --bind-address=127.0.0.1`.
 
@@ -24,6 +26,7 @@ MariaDB on a throw-away data directory works well: `mariadb-install-db --datadir
 | per-request PoW: login / register / reset / comment (form + REST) / search (form, URL, REST) | `ActionWpTest` |
 | the gate runs before the main query (W12) | `GateWpTest :: W12` |
 | (g) honeypot, (h) beacon, velocity, 404 ratio, User-Agents, revocation, no lock-out of humans, log privacy | `DetectWpTest` (15) |
+| nginx + FastCGI: headers, status line, F7 URIs, realip, action PoW, decoys, beacon, log directory | `NginxWpTest` (7) |
 | (e) exemption bypass attempts stay gated | `GateWpTest :: F7 …` (3), exclusions test |
 | (i) human flow within the target time | `GateWpTest :: (i)` |
 | (j) solve time per tier | `JsSolverTest :: (j)` |

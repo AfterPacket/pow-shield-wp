@@ -5,6 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/).  No version is tagged o
 
 ## [2.0.0-dev] - Unreleased (branch `dev`)
 
+### Tests against nginx
+
+- `NginxWpTest` (7 tests): the same WordPress behind a real **nginx + php-cgi (FastCGI)**: headers / status line / `Link` through FastCGI, forged cookies and the F7 URIs as nginx delivers them, replay and binding through `ngx_http_realip_module` (no plugin-level proxy settings),
+  action PoW, decoys through `try_files` and the dotfile-deny case, beacon, and the `.htaccess`-is-ignored log directory (the README warning is demonstrated, and so is the deny rule that fixes it).
+- `WpSite` can run a site behind nginx (`tw_site($constants, $fn, $options, ['kind' => 'nginx'])`); set `AB_TEST_NGINX` to the nginx binary, `php-cgi` must sit next to `php`.
+
+### Fixed (found in review of this rewrite, before release)
+
+- **W13** - application-password (HTTP Basic) REST clients received `403 pow-required`: the gate's early `is_user_logged_in()` is answered before `REST_REQUEST` exists, WordPress caches it, and application passwords only authenticate API requests.  `application_password_is_api_request` now returns true for requests classified as REST (`GateWpTest :: W13`, mutation-checked).
+
+- **W8** - the pass cookie `Domain` accepts only a well-formed `host[:port]` Host header (user-info / bracket / space tricks never get a Domain attribute).
+- Tests for W1, W2, W3, W8, W9, W10 added to `GateWpTest` (the findings table now points at tests that exist in this repository).
+
 ### Item 4 - Behavioural detection and revocation
 
 #### Added

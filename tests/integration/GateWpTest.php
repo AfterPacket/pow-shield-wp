@@ -270,3 +270,153 @@ T::test('W12: the page gate runs BEFORE the main query and before template_redir
         T::ok($s->spyCount('main-query') === 1 && $s->spyCount('template_redirect-0') === 1, 'the spies work: ' . implode(',', $s->spy()));
     });
 });
+
+T::test('W13: REST clients that authenticate with an application password (HTTP Basic) keep working - the gate must not poison WordPress\'s current-user cache; wrong credentials and anonymous clients stay gated', function () {
+    tw_site(['WP_ENVIRONMENT_TYPE' => 'local'], function (WpSite $s) {
+        $pw = $s->wp('[$p] = WP_Application_Passwords::create_new_application_password(get_user_by("login", "admin")->ID, ["name" => "test"]); return $p;');
+        T::ok(is_string($pw) && strlen($pw) >= 20, 'application password created');
+        $basic = static fn(string $user, string $p): array => ['Authorization' => 'Basic ' . base64_encode($user . ':' . $p), 'Accept' => 'application/json'];
+        $c = new Client($s->port);                                     // no pass cookie, no PoW: a machine client
+        $c->accept = 'application/json';
+        $r = $c->get('/wp-json/wp/v2/users/me', $basic('admin', $pw));
+        T::eq(200, $r['status'], 'authenticated REST call: ' . substr($r['body'], 0, 200));
+        T::contains('"slug":"admin"', $r['body']);
+        $w = $c->post('/wp-json/wp/v2/posts', ['title' => 'Created over REST', 'status' => 'draft'], $basic('admin', $pw));
+        T::eq(201, $w['status'], 'and it can write: ' . substr($w['body'], 0, 200));
+        $q = $c->get('/?rest_route=/wp/v2/users/me', $basic('admin', $pw));
+        T::eq(200, $q['status'], 'the ?rest_route= form too');
+        // everything else stays gated
+        T::eq(403, $c->get('/wp-json/wp/v2/users/me', $basic('admin', 'wrong-password-xxxx-xxxx'))['status'], 'wrong credentials: gated, not authenticated');
+        T::eq(403, $c->get('/wp-json/wp/v2/users/me', $basic('nobody', $pw))['status'], 'unknown user: gated');
+        T::eq(403, $c->get('/wp-json/wp/v2/posts')['status'], 'anonymous: gated');
+        $h = new Client($s->port);
+        T::ok(tg_challenge($h->get('/hello-pow/', array_merge($basic('admin', $pw), ['Accept' => 'text/html']))), 'application passwords authenticate API requests only: a page request with the same header is challenged');
+        T::eq(403, $c->get('/wp-admin/admin-ajax.php?action=heartbeat', $basic('admin', $pw))['status'], 'and so is admin-ajax');
+    });
+});
+
+T::test('W2: the challenge returns the visitor to where they were going - query string included (password-reset e-mail links) - and never to another origin (open redirect via /\\host)', function () {
+    tw_site([], function (WpSite $s) {
+        $link = '/wp-login.php?action=rp&key=abc%2Fdef&login=alice&x=1';
+        $c = new Client($s->port);
+        $page = $c->get($link);
+        T::ok(tg_challenge($page));
+        T::ok(preg_match('/const TARGET\s*=\s*"([^"]*)"/', $page['body'], $m) === 1, 'the page knows where to go');
+        $target = json_decode('"' . $m[1] . '"');                    // a JavaScript string literal (JSON_HEX_* escapes)
+        T::eq($link, $target, 'the whole URL, query string included');
+        $v = $c->solve($page['body'], $target);
+        T::eq($link, json_decode($v['body'], true)['to'] ?? null, 'and the verification sends the browser back there');
+        // hostile `next` values: always the home page, never another origin
+        foreach (['//evil.example/x', '/\\evil.example', '/\\/evil.example', 'https://evil.example/', 'javascript:alert(1)', "/ok\r\nSet-Cookie: x=1", '/__ab/pow.php'] as $bad) {
+            $a = new Client($s->port, '198.51.100.' . random_int(20, 200));
+            $ch = Client::parseChallenge($a->get('/')['body']);
+            $res = $a->post($a->verifyPath, ['token' => $ch['token'], 'counter' => (string)Solver::solve($ch['token'], $ch['bits']), 'next' => $bad], ['Accept' => 'application/json']);
+            T::eq('/', json_decode($res['body'], true)['to'] ?? null, 'next=' . json_encode($bad) . ' is refused');
+        }
+    });
+});
+
+T::test('W1: behind a CDN edge (one REMOTE_ADDR, many visitors) failures belong to the VISITOR\'s address, not to the edge; without trusted proxies the limit is real and the admin is told', function () {
+    // a bad proof of work counts as a failure against the sender (PowRisk::noteFailure)
+    $fail = static function (Client $c): void {
+        $ch = Client::parseChallenge($c->get('/')['body']);
+        $counter = 1;
+        while (PowWork::meets(PowHashes::get('sha256'), $ch['token'], (string)$counter, $ch['bits'])) {
+            $counter++;                                            // any counter that is NOT a solution
+        }
+        $c->post($c->verifyPath, ['token' => $ch['token'], 'counter' => (string)$counter, 'next' => '/'], ['Accept' => 'application/json']);
+    };
+    tw_site([], function (WpSite $s) use ($fail) {                // Cloudflare-style: the peer (127.0.0.1) is a trusted proxy, CF-Connecting-IP is the visitor
+        $x = new Client($s->port, '203.0.113.50');
+        for ($i = 0; $i < 4; $i++) {
+            $fail($x);
+        }
+        T::ok((int)Client::parseChallenge($x->get('/')['body'])['bits'] > 8, 'the offender is penalised');
+        T::eq(8, Client::parseChallenge((new Client($s->port, '198.51.100.60'))->get('/')['body'])['bits'], 'an innocent visitor behind the SAME edge is not');
+    });
+    tw_site(['AB_TRUSTED_PROXIES' => null, 'AB_REALIP_HEADER' => null], function (WpSite $s) use ($fail) {      // nothing configured: everybody is the edge address
+        $x = new Client($s->port, '203.0.113.50');
+        for ($i = 0; $i < 4; $i++) {
+            $fail($x);
+        }
+        T::ok((int)Client::parseChallenge((new Client($s->port, '198.51.100.60'))->get('/')['body'])['bits'] > 8, 'unconfigured: the failures of one visitor are everybody\'s (this is why the admin notice offers the Cloudflare setup)');
+    });
+});
+
+T::test('W3: the mobile / LibreWolf difficulty discount applies at tier 0-1 only - the User-Agent is attacker controlled, so a suspicious (tier 2+) client gets no discount', function () {
+    tw_site(['AB_BITS_MOBILE' => '6', 'AB_BITS_PRIVACY' => '6'], function (WpSite $s) {
+        $uas = [
+            'mobile' => 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
+            'LibreWolf' => 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0 LibreWolf/128.0',
+        ];
+        T::eq(8, Client::parseChallenge((new Client($s->port, '198.51.100.7'))->get('/')['body'])['bits'], 'desktop: tier 0');
+        foreach ($uas as $name => $ua) {
+            $octet = $name === 'mobile' ? 30 : 40;
+            $a = new Client($s->port, "198.51.$octet.7", $ua);
+            T::eq(6, Client::parseChallenge($a->get('/')['body'])['bits'], "$name at tier 0: the discount applies (an honest, slow device)");
+            $a->passGate('/hello-pow/');
+            // the pass moves to another network twice: tier 1, then tier 2
+            $b = new Client($s->port, "198.51." . ($octet + 1) . ".7", $ua);
+            $b->jar['abp'] = $a->jar['abp'];
+            $r1 = $b->get('/hello-pow/');
+            T::eq(6, Client::parseChallenge($r1['body'])['bits'], "$name at tier 1: still discounted (9 -> 6)");
+            $b->solve($r1['body'], '/hello-pow/');
+            $c = new Client($s->port, "198.51." . ($octet + 2) . ".7", $ua);
+            $c->jar['abp'] = $a->jar['abp'];                          // the ORIGINAL cookie again, from a third network: tier 0 + 1 + one rebind = tier 2
+            $r2 = $c->get('/hello-pow/');
+            T::eq(10, Client::parseChallenge($r2['body'])['bits'], "$name at tier 2: NO discount (the old plugin gave min(10, 6) = 6 to anybody who claimed to be a phone)");
+        }
+    });
+});
+
+T::test('W8: the pass cookie Domain is only ever the site\'s own host (or its www / non-www twin) - never taken from an arbitrary Host header', function () {
+    tw_site([], function (WpSite $s) {
+        $dom = static function (string $home, string $host) use ($s) {
+            return $s->wp('add_filter("home_url", static function () { return ' . var_export($home, true) . '; }); $_SERVER["HTTP_HOST"] = ' . var_export($host, true) . '; return Pow_Shield_Settings::cookie_domain();');
+        };
+        T::eq('.example.com', $dom('https://www.example.com', 'www.example.com'), 'www home, www request');
+        T::eq('.example.com', $dom('https://www.example.com', 'example.com'), 'www home, bare request: the www twin');
+        T::eq('.example.com', $dom('https://example.com', 'www.example.com'), 'bare home, www request');
+        T::eq('', $dom('https://www.example.com', 'evil.example.net'), 'a foreign Host header never gets a Domain');
+        T::eq('', $dom('https://www.example.com', 'sub.example.com'), 'sub-domains are not the twin');
+        T::eq('', $dom('https://www.example.com', 'example.com.evil.net'), 'look-alike');
+        T::eq('', $dom('https://www.example.com', 'www.example.com:8080@evil.net'), 'port / userinfo tricks');
+        T::eq('', $dom('http://127.0.0.1:8080', '127.0.0.1:8080'), 'IP address: host-only cookie');
+        T::eq('', $dom('http://localhost', 'localhost'), 'no dot: host-only cookie');
+    });
+});
+
+T::test('W9: the verification endpoint is rate limited per address (the 1.x REST route was open to unlimited guessing)', function () {
+    tw_site(['AB_VERIFY_RATE' => '5'], function (WpSite $s) {
+        $a = new Client($s->port, '198.51.100.70');
+        $codes = [];
+        for ($i = 0; $i < 8; $i++) {
+            $codes[] = $a->post($a->verifyPath, ['token' => 'garbage', 'counter' => '1', 'next' => '/'], ['Accept' => 'application/json'])['status'];
+        }
+        T::eq([400, 400, 400, 400, 400, 429, 429, 429], $codes, 'five attempts per minute, then 429');
+        $r = $a->post($a->verifyPath, ['token' => 'garbage', 'counter' => '1', 'next' => '/'], ['Accept' => 'application/json']);
+        T::ok(isset($r['headers']['retry-after']), 'Retry-After');
+        T::eq(400, (new Client($s->port, '198.51.100.71'))->post($a->verifyPath, ['token' => 'garbage', 'counter' => '1', 'next' => '/'], ['Accept' => 'application/json'])['status'], 'other addresses are unaffected');
+    });
+});
+
+T::test('W10: nothing a visitor puts in the URL can break out of the challenge page (script / attribute context): raw < > \' " & are hex-escaped inside a JSON string, and the page carries a nonce CSP', function () {
+    tw_site([], function (WpSite $s) {
+        $c = new Client($s->port);
+        // RAW bytes in the request target (a browser would percent-encode them; an attacker's client need not)
+        $payloads = ['/?q=<script>alert(1)</script>', '/?q="></script><script>alert(1)</script>', "/?a='-alert(1)-'", '/?x=<!--<script>', '/<img/src=x/onerror=alert(1)>', '/?amp=a&b=c'];
+        foreach ($payloads as $u) {
+            $r = $c->get($u);
+            T::ok(tg_challenge($r), "$u is challenged (status {$r['status']})");
+            T::notContains('<script>alert(1)', $r['body'], "$u: no raw script injection");
+            T::notContains('</script><script', $r['body']);
+            T::notContains('<img/src=x', $r['body']);
+            T::notContains('<!--<script>', $r['body']);
+            T::ok(preg_match('/const TARGET\\s*=\\s*"([^"\\n]*)"/', $r['body'], $m) === 1, 'TARGET is one JSON string literal');
+            T::eq($u, json_decode('"' . $m[1] . '"'), 'and it decodes to exactly the requested URI (data, not markup)');
+            T::ok(strpos($m[1], '<') === false && strpos($m[1], '>') === false && strpos($m[1], "'") === false && strpos($m[1], '&') === false, 'no raw < > \' & in the literal: ' . $m[1]);
+            $csp = $r['headers']['content-security-policy'][0] ?? '';
+            T::ok(strpos($csp, "script-src 'nonce-") !== false && strpos($csp, 'unsafe-inline') === false, 'nonce CSP: ' . $csp);
+        }
+    });
+});

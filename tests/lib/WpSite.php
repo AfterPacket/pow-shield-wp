@@ -217,16 +217,23 @@ final class WpSite
     /** @var array<string,string> */
     private array $env;
     private string $core;
-    /** @var resource|null */
+    /** @var resource|null  php -S, or nginx */
     private $proc = null;
+    /** @var resource|null  php-cgi (nginx mode only) */
+    private $cgi = null;
+    /** @var array{kind:string,realip?:bool,dotfile_deny?:bool,log_deny?:bool} */
+    private array $server;
     public const ADMIN_PASS = 'AdminPass-123!';
 
     /**
      * @param array<string,string|int|bool> $constants wp-config constants for this site (AB_* settings, POW_SHIELD_*)
      * @param array<string,mixed>           $options    plugin settings saved through the settings API (Pow_Shield_Settings::update)
+     * @param array<string,mixed>           $server     ['kind' => 'php'] (php -S, default) or ['kind' => 'nginx', 'realip' => bool, 'dotfile_deny' => bool, 'log_deny' => bool]
+     *                                                  nginx + php-cgi (FastCGI) in front of the same WordPress, like a production nginx + PHP-FPM
      */
-    public function __construct(array $constants = [], array $options = [])
+    public function __construct(array $constants = [], array $options = [], array $server = ['kind' => 'php'])
     {
+        $this->server = $server + ['kind' => 'php'];
         $root = dirname(__DIR__, 2);
         $this->core = WpEnv::core($root);
         $this->dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'abwpsite_' . bin2hex(random_bytes(5));
@@ -329,8 +336,87 @@ final class WpSite
         return $res;
     }
 
+    /** @return array{0:string,1:string}|null [nginx, php-cgi] */
+    public static function nginxBinaries(): ?array
+    {
+        $nginx = getenv('AB_TEST_NGINX') ?: null;
+        if ($nginx === null) {
+            $out = [];
+            @exec((DIRECTORY_SEPARATOR === '\\' ? 'where nginx 2>NUL' : 'command -v nginx 2>/dev/null'), $out);
+            $nginx = $out[0] ?? null;
+        }
+        $cgi = null;
+        foreach ([dirname(PHP_BINARY) . DIRECTORY_SEPARATOR . 'php-cgi.exe', dirname(PHP_BINARY) . DIRECTORY_SEPARATOR . 'php-cgi', '/usr/bin/php-cgi'] as $c) {
+            if (is_file($c)) {
+                $cgi = $c;
+                break;
+            }
+        }
+        return ($nginx && is_file($nginx) && $cgi) ? [$nginx, $cgi] : null;
+    }
+
+    private static function fwd(string $p): string
+    {
+        return str_replace('\\', '/', $p);
+    }
+
+    /** nginx (the shipped-style WordPress server block) + php-cgi over FastCGI: what nginx + PHP-FPM does in production. */
+    private function startNginx(): void
+    {
+        $bins = self::nginxBinaries();
+        if ($bins === null) {
+            throw new RuntimeException('nginx / php-cgi not available');
+        }
+        [$nginx, $cgi] = $bins;
+        $cgiPort = self::freePort();
+        $d = $this->dir . '/nginx';
+        foreach (['logs', 'temp', 'conf'] as $sub) {
+            @mkdir("$d/$sub", 0775, true);
+        }
+        $params = dirname($nginx) . '/conf/fastcgi_params';
+        $mime = dirname($nginx) . '/conf/mime.types';
+        $extra = '';
+        if (!empty($this->server['realip'])) {
+            $extra .= "    set_real_ip_from 127.0.0.1;\n    real_ip_header CF-Connecting-IP;\n    real_ip_recursive off;\n";     // ngx_http_realip_module: the README's nginx row
+        }
+        if (!empty($this->server['dotfile_deny'])) {
+            $extra .= "    location ~ /\\.(?!well-known) { deny all; }\n";                                         // a very common hardening rule
+        }
+        if (!empty($this->server['log_deny'])) {
+            $extra .= "    location ~* /pow-shield-logs-[0-9a-f]+/ { deny all; }\n";                              // the rule the README recommends
+        }
+        $conf = "worker_processes 1;\nerror_log " . self::fwd($d) . "/logs/error.log info;\npid " . self::fwd($d) . "/logs/nginx.pid;\n"
+            . "events { worker_connections 256; }\nhttp {\n  access_log off;\n  default_type application/octet-stream;\n"
+            . (is_file($mime) ? "  include " . self::fwd($mime) . ";\n" : '')
+            . "  client_body_temp_path " . self::fwd($d) . "/temp/body; fastcgi_temp_path " . self::fwd($d) . "/temp/fcgi;\n"
+            . "  proxy_temp_path " . self::fwd($d) . "/temp/proxy; uwsgi_temp_path " . self::fwd($d) . "/temp/uwsgi; scgi_temp_path " . self::fwd($d) . "/temp/scgi;\n"
+            . "  server {\n    listen 127.0.0.1:" . $this->port . ";\n    server_name localhost;\n    root " . self::fwd($this->core) . ";\n    index index.php;\n"
+            . $extra
+            . "    location / { try_files \$uri \$uri/ /index.php?\$args; }\n"
+            . "    location ~ \\.php\$ {\n"
+            . "      include " . (is_file($params) ? self::fwd($params) : self::fwd($d) . '/conf/fastcgi_params') . ";\n"
+            . "      fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;\n      fastcgi_param REDIRECT_STATUS 200;\n"
+            . "      fastcgi_pass 127.0.0.1:" . $cgiPort . ";\n      fastcgi_read_timeout 120s;\n    }\n  }\n}\n";
+        if (!is_file($params)) {
+            file_put_contents($d . '/conf/fastcgi_params', "fastcgi_param QUERY_STRING \$query_string;\nfastcgi_param REQUEST_METHOD \$request_method;\nfastcgi_param CONTENT_TYPE \$content_type;\nfastcgi_param CONTENT_LENGTH \$content_length;\nfastcgi_param SCRIPT_NAME \$fastcgi_script_name;\nfastcgi_param REQUEST_URI \$request_uri;\nfastcgi_param DOCUMENT_URI \$document_uri;\nfastcgi_param DOCUMENT_ROOT \$document_root;\nfastcgi_param SERVER_PROTOCOL \$server_protocol;\nfastcgi_param REMOTE_ADDR \$remote_addr;\nfastcgi_param REMOTE_PORT \$remote_port;\nfastcgi_param SERVER_ADDR \$server_addr;\nfastcgi_param SERVER_PORT \$server_port;\nfastcgi_param SERVER_NAME \$server_name;\nfastcgi_param HTTPS \$https if_not_empty;\n");
+        }
+        file_put_contents($d . '/conf/nginx.conf', $conf);
+        $env = array_merge($this->env, ['PHP_FCGI_MAX_REQUESTS' => '100000', 'PHP_FCGI_CHILDREN' => '0']);
+        $this->cgi = proc_open([$cgi, '-b', '127.0.0.1:' . $cgiPort, '-d', 'display_errors=0', '-d', 'error_log=' . $this->dir . '/php-error.log'],
+            [0 => ['pipe', 'r'], 1 => ['file', $d . '/logs/php.log', 'a'], 2 => ['file', $d . '/logs/php.log', 'a']], $pp, $this->core, $env);
+        $this->proc = proc_open([$nginx, '-p', $d . '/', '-c', $d . '/conf/nginx.conf'],
+            [0 => ['pipe', 'r'], 1 => ['file', $d . '/logs/out.log', 'a'], 2 => ['file', $d . '/logs/out.log', 'a']], $np);
+        if (!Ready::http($this->port, '/robots.txt', 100, 200)) {
+            throw new RuntimeException('WordPress behind nginx did not start: ' . @file_get_contents($d . '/logs/out.log') . @file_get_contents($d . '/logs/error.log') . @file_get_contents($d . '/logs/php.log') . @file_get_contents($this->dir . '/php-error.log'));
+        }
+    }
+
     private function start(): void
     {
+        if (($this->server['kind'] ?? 'php') === 'nginx') {
+            $this->startNginx();
+            return;
+        }
         $cmd = [PHP_BINARY, '-S', '127.0.0.1:' . $this->port, '-d', 'display_errors=0', '-d', 'error_log=' . $this->dir . '/php-error.log', '-t', $this->core, $this->core . '/wp-router.php'];
         $log = $this->dir . '/server.log';
         $this->proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $this->core, $this->env);
@@ -377,6 +463,15 @@ final class WpSite
 
     public function stop(): void
     {
+        if (is_resource($this->cgi)) {
+            $st = proc_get_status($this->cgi);
+            if (!empty($st['pid']) && DIRECTORY_SEPARATOR === '\\') {
+                @exec('taskkill /F /T /PID ' . (int)$st['pid'] . ' >NUL 2>&1');
+            }
+            @proc_terminate($this->cgi);
+            @proc_close($this->cgi);
+            $this->cgi = null;
+        }
         if (is_resource($this->proc)) {
             $st = proc_get_status($this->proc);
             if (!empty($st['pid']) && DIRECTORY_SEPARATOR === '\\') {

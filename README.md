@@ -205,6 +205,7 @@ accept that cached pages are public.  Clear page caches once after upgrading.
 
 - **Challenge keeps coming back** — cookies blocked; the site is served on a host name that differs from WordPress's `home` (www vs non-www is handled: the pass uses `.example.com` when the request host is the home host or its `www.` variant); a page cache stores the challenge.
 - **403 `pow-required` on a REST/AJAX call that worked before** — it is gated now.  Visitors with a pass are fine; exempt machine clients with *Excluded paths* or put the class in monitor first.
+- **REST clients with application passwords** (mobile apps, integrations, headless sites) work without exclusions: an authenticated API request is not gated.  Wrong credentials and anonymous calls are.
 - **Jetpack / WordPress mobile app / pingbacks** — tick *Allow XML-RPC* (exact `/xmlrpc.php` only) and exempt `/wp-json/jetpack`.
 - **Everything is gated for logged-in admins?** — it is not: logged-in users are never gated.  If you see the challenge while logged in, the cookie did not arrive (SameSite/Secure on a mixed http/https site).
 - **"Verification failed. Please reload the page and try again."** on a login / comment / search — the action work was missing, reused, too cheap for the current difficulty or bound to another account.  Reload (a fresh challenge is fetched on submit); with JavaScript blocked the protected forms cannot be used in `enforce`.  The decision log's reason code (`missing`, `replay`, `insufficient`, `account-mismatch`, ...) says which.
@@ -223,6 +224,7 @@ php tests/run.php --suite=unit                       # no WordPress needed
 php tests/run.php --filter=F7                        # only tests whose name contains "F7"
 php scripts/set-version.php --check                  # version consistency
 ```
+`export AB_TEST_NGINX=/path/to/nginx` additionally runs the same WordPress behind a real **nginx + php-cgi (FastCGI)** (`NginxWpTest`).  Apache cannot be run in the test environment; the gate is plain PHP, see [`docs/SECURITY-FINDINGS.md`](docs/SECURITY-FINDINGS.md).
 See [`tests/README.md`](tests/README.md).  Missing pieces make the integration tests **skip**, never fail.
 
 ## Documentation

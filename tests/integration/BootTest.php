@@ -4,12 +4,15 @@ declare(strict_types=1);
 T::suite('WordPress boot');
 
 /** Run $fn with a fresh real WordPress site; always destroys it. */
-function tw_site(array $constants, callable $fn, array $options = []): void
+function tw_site(array $constants, callable $fn, array $options = [], array $server = ['kind' => 'php']): void
 {
     if (($why = WpEnv::skipReason()) !== null) {
         T::skip($why);
     }
-    $site = new WpSite($constants, $options);
+    if (($server['kind'] ?? 'php') === 'nginx' && WpSite::nginxBinaries() === null) {
+        T::skip('nginx / php-cgi not found (set AB_TEST_NGINX=/path/to/nginx; php-cgi must sit next to php)');
+    }
+    $site = new WpSite($constants, $options, $server);
     try {
         $fn($site);
     } finally {

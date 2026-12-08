@@ -48,6 +48,11 @@ final class Pow_Shield_Core
             self::serve_beacon();
         }
 
+        // The gate asks "is this user logged in?" at `init`, before WordPress defines REST_REQUEST.  WordPress then caches the answer for the whole
+        // request, and application-password (HTTP Basic) authentication is only attempted for API requests - so without this filter our own
+        // question would silently break application-password REST clients (mobile apps, integrations, headless sites).
+        add_filter('application_password_is_api_request', [__CLASS__, 'app_password_is_api'], 1);
+
         add_action('init', [__CLASS__, 'gate_early'], 0);
         add_action('parse_request', [__CLASS__, 'gate_parse'], PHP_INT_MIN);
         add_action('template_redirect', [__CLASS__, 'gate_frontend'], 1);
@@ -143,6 +148,24 @@ final class Pow_Shield_Core
             }
         }
         return false;
+    }
+
+    /**
+     * `application_password_is_api_request`: true for REST requests as WE classify them (canonical path under the REST prefix, or ?rest_route=),
+     * because REST_REQUEST is not defined yet when the gate looks at the current user.
+     *
+     * @param mixed $isApi
+     */
+    public static function app_password_is_api($isApi): bool
+    {
+        if ($isApi) {
+            return true;
+        }
+        try {
+            return self::classify(self::request()) === 'rest';
+        } catch (Throwable $e) {
+            return false;
+        }
     }
 
     /** login | xmlrpc | ajax | admin | rest | cron | post | page */
