@@ -90,7 +90,11 @@ challenge page → Web Worker solves SHA-256(token.counter) → admin-ajax.php?a
 
 *Settings → PoW Shield* (generated from one schema; every field is also an `AB_*` constant for `wp-config.php`, e.g. `define('AB_BITS_T0', 18);`, which locks the field).
 Sections: **General** (what is gated, exclusions, XML-RPC opt-in), **Pass cookie and difficulty**, **Identity binding and trusted proxies**, **Sensitive actions**,
-**Behavioural detection**, **Logging, store and display**.  Reference: [`docs/CONFIG.md`](docs/CONFIG.md).  Difficulty tiers: 18 / 20 / 22 / 24 leading zero bits (hard cap 24); a mobile or LibreWolf
+**Behavioural detection**, **Logging, store and display**.  Reference: [`docs/CONFIG.md`](docs/CONFIG.md).
+
+> **⭐ Configuration Templates:** Copy [`docs/apache-pow-shield.conf.template`](docs/apache-pow-shield.conf.template) or [`docs/nginx-ab_pow_env.conf.template`](docs/nginx-ab_pow_env.conf.template) to your server for a complete, documented configuration starting point. See [`docs/CONFIG-TEMPLATE-GUIDE.md`](docs/CONFIG-TEMPLATE-GUIDE.md) for step-by-step usage.
+
+Difficulty tiers: 18 / 20 / 22 / 24 leading zero bits (hard cap 24); a mobile or LibreWolf
 User-Agent only lowers the difficulty at tiers 0–1 (the UA is attacker controlled).
 
 ### Real client IP (Cloudflare / proxies)
@@ -232,6 +236,11 @@ See [`tests/README.md`](tests/README.md).  Missing pieces make the integration t
 
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/DETECTION.md`](docs/DETECTION.md) · [`docs/MIGRATION.md`](docs/MIGRATION.md) · [`docs/SECURITY-FINDINGS.md`](docs/SECURITY-FINDINGS.md) ·
 [`CHANGELOG.md`](CHANGELOG.md) · core library docs: [pow-shield-php](https://github.com/AfterPacket/pow-shield-php)
+
+**Configuration Templates:**
+- [`docs/nginx-ab_pow_env.conf.template`](docs/nginx-ab_pow_env.conf.template) - nginx FastCGI environment with all settings
+- [`docs/apache-pow-shield.conf.template`](docs/apache-pow-shield.conf.template) - Apache SetEnv configuration with all settings
+- [`docs/CONFIG-TEMPLATE-GUIDE.md`](docs/CONFIG-TEMPLATE-GUIDE.md) - How to use the templates, recommended patterns
 
 ## License
 

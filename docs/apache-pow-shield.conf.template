@@ -1,0 +1,425 @@
+# PoW Shield v3.0.0-main: Apache Configuration Template
+# 
+# Location: /etc/apache2/conf-available/pow-shield.conf
+#           or /etc/apache2/sites-available/your-site.conf
+# 
+# This file sets PHP environment variables for the PoW Shield gate.
+# Requires: mod_php (Apache 2.4+), mod_rewrite, mod_env
+# 
+# Installation:
+#   1. Copy this template to /etc/apache2/conf-available/pow-shield.conf
+#   2. Edit and customize for your site (see CRITICAL sections below)
+#   3. Enable: a2enconf pow-shield
+#   4. Enable modules: a2enmod php rewrite env setenvif
+#   5. Test: apache2ctl configtest
+#   6. Reload: systemctl reload apache2
+# 
+# Reference: https://github.com/AfterPacket/pow-shield-php/docs/CONFIG.md
+
+################################################################################
+# CRITICAL: Secret Key (MUST SET BEFORE PRODUCTION)
+################################################################################
+
+# Strong 256-bit PoW secret in hex format. Generate with:
+#   openssl rand -hex 32
+# 
+# This is used to sign all tokens and cookies. Must be:
+#   - At least 256 bits (64 hex characters)
+#   - Random and unique per site
+#   - Never in git, logs, or web-accessible
+#   - Rotated periodically (old secret kept for ~1 day)
+#
+# Set via php.ini or .htaccess if using mod_php:
+#   SetEnv AB_POW_SECRET "your-256-bit-hex-string"
+#
+# Or via php-fpm .conf file (recommended):
+#   env[AB_POW_SECRET] = "your-256-bit-hex-string"
+
+################################################################################
+# CRITICAL: State Storage (MUST CONFIGURE)
+################################################################################
+
+# Where to store state: IP reputation, tokens, rate limits, logs
+# Options: file | apcu | db | cache (PHP cache backends)
+SetEnv AB_STORE "file"
+
+# File-based state directory (if AB_STORE="file")
+# Must be:
+#   - Writable by Apache user (www-data, apache, etc.)
+#   - NOT web-accessible
+#   - Regularly cleaned (logs rotate daily)
+#   - Parent directory should not be DocumentRoot
+SetEnv AB_STATE_DIR "/var/lib/pow-shield/state"
+
+# APCu state backend (if AB_STORE="apcu")
+# No config needed - APCu handles everything in memory
+# Note: Lost on Apache restart; use for read-heavy sites
+
+# Database state backend (if AB_STORE="db")
+# Requires: MySQL/MariaDB table (auto-created if missing)
+# SetEnv AB_STORE_DB_HOST "127.0.0.1"
+# SetEnv AB_STORE_DB_PORT "3306"
+# SetEnv AB_STORE_DB_USER "pow_shield"
+# SetEnv AB_STORE_DB_PASS "strong-password"
+# SetEnv AB_STORE_DB_NAME "pow_shield"
+# SetEnv AB_STORE_TABLE "ab_state"
+
+################################################################################
+# CRITICAL: Enforcement Modes (DEFAULT: monitor, PRODUCTION: enforce)
+################################################################################
+
+# Main gate: challenge all gated paths (homepage, login, etc.)
+# Modes: off | monitor | enforce
+# - off:     No gating
+# - monitor: Log events, never block (safe for rollout)
+# - enforce: Block failures (production)
+SetEnv AB_GATE_MODE "enforce"
+
+# IP-to-cookie binding: when a cookie is used from a different network
+# Modes: off | monitor | enforce
+# - off:     Cookies work from any IP
+# - monitor: Log mismatches, serve page anyway
+# - enforce: Re-challenge if IP changes (default)
+SetEnv AB_BIND_IP "enforce"
+
+# Burst/velocity detection: 40+ requests in 10 seconds
+# Modes: off | monitor | enforce
+# - off:     No burst detection
+# - monitor: Log bursts, no blocking
+# - enforce: Escalate difficulty (20+ bits) for bursts
+SetEnv AB_VELOCITY_MODE "enforce"
+
+# User-Agent scoring: tool UAs (curl, python) and headless
+# Modes: off | monitor | enforce
+# - off:     All UAs get same difficulty
+# - monitor: Score tool UAs, never block
+# - enforce: Block empty UA (403), score tool UAs (20 bits)
+SetEnv AB_UA_MODE "enforce"
+
+# Honeypot: decoy paths that don't exist (/.env, /backup.sql, etc.)
+# Modes: off | monitor | enforce
+# - off:     No honeypot detection
+# - monitor: Log hits, no blocking
+# - enforce: Return 403, block IP for 1 hour, revoke cookies
+SetEnv AB_HONEYPOT_MODE "enforce"
+
+# TLS fingerprint binding: JA3/JA4 from Cloudflare
+# Modes: off | monitor | enforce
+# - off:     Ignore TLS fingerprints
+# - monitor: Log mismatches, serve anyway
+# - enforce: Re-challenge if fingerprint changes (requires Cloudflare Bot Mgmt)
+SetEnv AB_TLS_BIND "monitor"
+
+# Per-action PoW: login, registration, password-reset, search, comments
+# Modes: off | monitor | enforce (per action)
+# - off:     No per-action PoW
+# - monitor: Log attempts, never block
+# - enforce: Require fresh solve for each action
+SetEnv AB_ACTION_MODE "monitor"
+SetEnv AB_ACTION_MODE_LOGIN "enforce"
+SetEnv AB_ACTION_MODE_REGISTER "monitor"
+SetEnv AB_ACTION_MODE_RESET "monitor"
+SetEnv AB_ACTION_MODE_SEARCH "enforce"
+SetEnv AB_ACTION_MODE_COMMENT "monitor"
+
+# Asset-ratio beacon: monitor if visitors fetch CSS/JS/images
+# Modes: off | monitor | enforce
+# - off:     No beacon
+# - monitor: Log asset ratios, never block
+# - enforce: Revoke cookies with zero beacons (automated scrapers)
+SetEnv AB_BEACON_MODE "monitor"
+
+# 404 ratio: monitor if visitors mostly hit non-existent paths
+# Modes: off | monitor | enforce
+# - off:    No 404 tracking
+# - monitor: Log ratios, never block
+# - enforce: Revoke cookies with high 404 ratios (directory scrapers)
+SetEnv AB_RATIO404_MODE "monitor"
+
+# Revocation: when a cookie should be revoked (honeypot hit, high 404, etc.)
+# Modes: off | monitor | block
+# - off:    Revoked cookies still work (revocation disabled)
+# - monitor: Log revocations, serve anyway
+# - block:  Return 403 for revoked cookies
+SetEnv AB_REVOKE_ACTION "block"
+
+################################################################################
+# OPTIONAL: Challenge Difficulty (Bits)
+################################################################################
+
+# PoW difficulty per tier (leading zero bits in SHA-256 hash)
+# Higher = harder = longer solve time
+# Defaults: 18/20/22/24 (Tier 0/1/2/3)
+# Range: 4-24 bits (minimum 14 recommended)
+SetEnv AB_BITS_T0 "18"      # Tier 0: Normal (trustworthy)
+SetEnv AB_BITS_T1 "20"      # Tier 1: Suspicious (burst, tool UA)
+SetEnv AB_BITS_T2 "22"      # Tier 2: Very suspicious
+SetEnv AB_BITS_T3 "24"      # Tier 3: Known-bad
+
+# Minimum difficulty (never go below this)
+# Recommended: 14 (solves in <100 ms on modern hardware)
+SetEnv AB_BITS_MIN "14"
+
+################################################################################
+# OPTIONAL: Tier Thresholds (Risk Scoring)
+################################################################################
+
+# Risk score needed to reach each tier
+# Score factors: burst (+20/+35), failures (+25/+45), bot-paths (+25),
+#                tool-UA (+20/+30), prefix-penalty (+40), trusted-cid (-30)
+# Default: 0/20/50/80
+SetEnv AB_TIER_T1 "20"      # Score >= 20: Tier 1 (20 bits)
+SetEnv AB_TIER_T2 "50"      # Score >= 50: Tier 2 (22 bits)
+SetEnv AB_TIER_T3 "80"      # Score >= 80: Tier 3 (24 bits)
+
+################################################################################
+# OPTIONAL: Cookie & Token Configuration
+################################################################################
+
+# Pass cookie TTL (how long visitor can bypass gate after one solve)
+# Default: 21600 seconds (6 hours)
+# Range: 60-604800 (1 minute to 7 days)
+SetEnv AB_COOKIE_TTL "21600"
+
+# Challenge token TTL (how long visitor has to solve a challenge)
+# Default: 300 seconds (5 minutes)
+# Range: 30-3600 (30 seconds to 1 hour)
+SetEnv AB_CHALLENGE_TTL "300"
+
+# Challenge token binding to IP prefix
+# Default: /24 for IPv4, /56 for IPv6
+SetEnv AB_BIND_V4_BITS "24"
+SetEnv AB_BIND_V6_BITS "56"
+
+# Action-specific token TTL (solve fresh for login, search, etc.)
+# Default: 120 seconds (2 minutes)
+# Range: 20-120
+SetEnv AB_ACTION_TTL "120"
+
+################################################################################
+# OPTIONAL: Trusted Proxies (Behind CDN or Load Balancer)
+################################################################################
+
+# List of trusted proxy IP addresses/ranges (one per line)
+# CRITICAL: Only trust actual proxies you control
+# Format: One CIDR range per line, or use a file
+SetEnv AB_TRUSTED_PROXIES_FILE "/etc/pow-shield/cloudflare-ips.txt"
+
+# Header name containing real client IP from proxy
+# Common: CF-Connecting-IP (Cloudflare), X-Forwarded-For (generic)
+SetEnv AB_REALIP_HEADER "CF-Connecting-IP"
+
+# TLS fingerprint source (JA3/JA4 from Cloudflare)
+# Options: off | cloudflare | <custom-header>
+SetEnv AB_TLS_FINGERPRINT_SRC "cloudflare"
+
+# Whether to trust TLS fingerprints (requires Cloudflare Bot Management)
+# Options: off | soft (monitor, escalate) | hard (re-challenge/block)
+SetEnv AB_FP_TRUST "soft"
+
+################################################################################
+# OPTIONAL: Fail-Open (Emergency Bypass)
+################################################################################
+
+# If PoW gate crashes, serve site anyway
+# DANGEROUS: Only use during rollout/emergency
+# Default: 0 (fail-closed: errors return 503)
+# Options: 0 (closed) | 1 (open)
+SetEnv AB_FAIL_OPEN "0"
+
+################################################################################
+# OPTIONAL: Excluded Paths (Never Gated)
+################################################################################
+
+# Paths exempt from gating (whole-segment prefix match)
+# Examples: /api/health, /metrics, /static/, /.well-known/
+# Default: (empty - all paths gated unless specified)
+SetEnv AB_EXCLUDE_PATHS "/health,/metrics,/.well-known/acme-challenge"
+
+################################################################################
+# OPTIONAL: Gating Methods
+################################################################################
+
+# HTTP methods to gate (GET, POST, etc.)
+# Default: GET,HEAD (page navigation)
+# Add POST to gate form submissions
+SetEnv AB_GATE_METHODS "GET,HEAD,POST"
+
+################################################################################
+# OPTIONAL: Honeypot Configuration
+################################################################################
+
+# Decoy paths (don't exist on your site, lure scrapers)
+# Default: /.env, /.git, /backup.sql, /dump.sql, /internal-backup, etc.
+SetEnv AB_HONEYPOT_PATHS "/.env,/.env.local,/.git,/backup.sql,/dump.sql,/internal-backup,/config.php,/wp-config.php"
+
+# Hidden link to honeypot (crawlers follow, humans don't)
+# Default: /internal-backup/
+SetEnv AB_HONEYPOT_LINK "/internal-backup/"
+
+# How long to block an IP after honeypot hit
+# Default: 3600 (1 hour)
+SetEnv AB_HONEYPOT_BLOCK_TTL "3600"
+
+# Whether to block IP at all (vs. just revoke cookies)
+# Default: 1 (yes, block the IP)
+SetEnv AB_HONEYPOT_BLOCK_IP "1"
+
+################################################################################
+# OPTIONAL: Logging Configuration
+################################################################################
+
+# Log directory (decisions, signals, events)
+# Default: AB_STATE_DIR/log/
+# Must be writable by Apache, not web-accessible
+SetEnv AB_LOG_DIR "/var/lib/pow-shield/log"
+
+# Log level: off | errors | all
+# - off:     No logging
+# - errors:  Only failures and signals
+# - all:     All events (verbose, big files)
+SetEnv AB_LOG_LEVEL "all"
+
+# Log retention (days)
+# Default: 30 days
+SetEnv AB_LOG_RETENTION "30"
+
+################################################################################
+# OPTIONAL: Challenge Page Customization
+################################################################################
+
+# Challenge page status code (200 or 429)
+# 200: Looks like a normal page (search engines see interstitial)
+# 429: Too Many Requests (clearer signal to bots/CDN)
+SetEnv AB_CHALLENGE_STATUS "200"
+
+# Meme/image on challenge page
+# Options: URL to image, /path/to/image.jpg, or "none"
+# Default: GitHub raw content (requires internet)
+SetEnv AB_MEME_SRC "/assets/img/clank.jpg"
+
+# Footer GIF on challenge page
+# Default: lassiter.eu hosted GIF
+SetEnv AB_FOOTER_GIF_SRC "https://lassiter.eu/footer.gif"
+
+# Show version label on challenge page
+# Default: 1 (show "PoW Shield v3.0.0")
+SetEnv AB_SHOW_VERSION "1"
+
+# CSP origins for images, fonts, etc.
+# Default: Self only
+SetEnv AB_CSP_ORIGINS "https://cdn.example.com https://fonts.googleapis.com"
+
+################################################################################
+# OPTIONAL: Debugging
+################################################################################
+
+# Debug mode (log extra info, show diagnostics)
+# Default: 0 (off)
+# Set to 1 and add ?debug=1 to URL to see debugging info
+SetEnv AB_POW_DEBUG "0"
+
+# Debug allowlist (which IPs can see debug info)
+# Default: 127.0.0.1
+SetEnv AB_POW_DEBUG_ALLOWLIST "127.0.0.1,192.168.1.0/24"
+
+################################################################################
+# OPTIONAL: Custom URLs (for Embedders)
+################################################################################
+
+# Custom verify endpoint (WordPress plugin may use this)
+# Default: /__ab/pow-verify.php
+SetEnv AB_VERIFY_URL "/__ab/pow-verify.php"
+
+# Custom solver URL (custom JS solver path)
+# Default: /__ab/solver.js
+SetEnv AB_SOLVER_URL "/__ab/solver.js"
+
+################################################################################
+# APACHE URL REWRITING (Optional - for clean URLs)
+################################################################################
+
+# Enable rewrite module: a2enmod rewrite
+
+# If using Apache with pow-shield-php directly (not as a library):
+# <Directory /var/www/pow-shield-php/public>
+#     RewriteEngine On
+#     RewriteBase /
+#     
+#     # Allow real files and directories
+#     RewriteCond %{REQUEST_FILENAME} -f [OR]
+#     RewriteCond %{REQUEST_FILENAME} -d
+#     RewriteRule ^ - [L]
+#     
+#     # Route everything else through index.php
+#     RewriteRule ^(.*)$ index.php [QSA,L]
+# </Directory>
+
+################################################################################
+# RECOMMENDED STARTING TEMPLATE
+################################################################################
+# 
+# For NEW PRODUCTION DEPLOYMENT, use this minimal config:
+#
+# SetEnv AB_POW_SECRET "your-256-bit-hex-here"
+# SetEnv AB_STORE "file"
+# SetEnv AB_STATE_DIR "/var/lib/pow-shield/state"
+# SetEnv AB_GATE_MODE "enforce"
+# SetEnv AB_BIND_IP "enforce"
+# SetEnv AB_VELOCITY_MODE "enforce"
+# SetEnv AB_UA_MODE "enforce"
+# SetEnv AB_HONEYPOT_MODE "enforce"
+# SetEnv AB_ACTION_MODE_SEARCH "enforce"
+# SetEnv AB_REALIP_HEADER "CF-Connecting-IP"
+# SetEnv AB_TRUSTED_PROXIES_FILE "/etc/pow-shield/cloudflare-ips.txt"
+#
+# ROLLOUT TEMPLATE (safer):
+#
+# Start with all *_MODE set to "monitor", then switch to "enforce" after a few days
+#
+# SetEnv AB_GATE_MODE "monitor"
+# SetEnv AB_BIND_IP "monitor"
+# SetEnv AB_VELOCITY_MODE "monitor"
+# SetEnv AB_UA_MODE "monitor"
+# SetEnv AB_HONEYPOT_MODE "monitor"
+# SetEnv AB_ACTION_MODE_SEARCH "monitor"
+
+################################################################################
+# INSTALLATION & SETUP
+################################################################################
+#
+# 1. Copy this file to /etc/apache2/conf-available/pow-shield.conf
+#
+# 2. Edit the CRITICAL sections:
+#    - AB_POW_SECRET (generate with: openssl rand -hex 32)
+#    - AB_STATE_DIR (create directory and ensure www-data can write)
+#
+# 3. Enable the config:
+#    a2enconf pow-shield
+#
+# 4. Enable required modules:
+#    a2enmod php php-fpm rewrite env setenvif
+#
+# 5. Test Apache config:
+#    apache2ctl configtest
+#    # Should show: Syntax OK
+#
+# 6. Reload Apache:
+#    systemctl reload apache2
+#
+# 7. Create state directory:
+#    mkdir -p /var/lib/pow-shield/state
+#    chown www-data:www-data /var/lib/pow-shield/state
+#    chmod 750 /var/lib/pow-shield/state
+#
+# 8. Test the gate:
+#    curl -I https://your-site.com/
+#    # Should show: HTTP/1.1 200 OK with challenge page
+
+################################################################################
+# VERSION
+################################################################################
+# Template for PoW Shield v3.0.0-main (Apache)
+# Last updated: 2026-12-10
+# Reference: https://github.com/AfterPacket/pow-shield-php/docs/CONFIG.md
+################################################################################
