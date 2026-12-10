@@ -1,0 +1,368 @@
+# PoW Shield v3.0.0-main: nginx FastCGI Environment Template
+# 
+# Location: /etc/nginx/snippets/ab_pow_env.conf (or ab_pow_env_<sitename>.conf)
+# 
+# This file sets PHP environment variables for the PoW Shield gate via FastCGI.
+# Copy this template, uncomment/customize settings, and include in your nginx vhost.
+# 
+# Example vhost include:
+#   include /etc/nginx/snippets/ab_pow_env.conf;
+#
+# Reference: https://github.com/AfterPacket/pow-shield-php/docs/CONFIG.md
+
+################################################################################
+# CRITICAL: Secret Key (MUST SET BEFORE PRODUCTION)
+################################################################################
+
+# Strong 256-bit PoW secret in hex format. Generate with:
+#   openssl rand -hex 32
+# 
+# This is used to sign all tokens and cookies. Must be:
+#   - At least 256 bits (64 hex chars)
+#   - Random and unique per site
+#   - Never in git or logs
+#   - Rotated periodically (old secret kept for ~1 day)
+#
+# ENFORCE: This MUST be set. Set via wp-config.php constant for WordPress:
+#   define('POW_SHIELD_SECRET', 'your-256-bit-hex-string');
+#
+# Or via FastCGI (not recommended for security):
+#   fastcgi_param AB_POW_SECRET "your-256-bit-hex-string";
+
+################################################################################
+# CRITICAL: State Storage (MUST CONFIGURE)
+################################################################################
+
+# Where to store state: IP reputation, tokens, rate limits, logs
+# Options: file | apcu | db | cache (WordPress object cache)
+fastcgi_param AB_STORE "file";
+
+# File-based state directory (if AB_STORE="file")
+# Must be:
+#   - Writable by PHP process
+#   - NOT web-accessible
+#   - Regularly cleaned (logs rotate daily)
+#   - Backed up for persistence
+fastcgi_param AB_STATE_DIR "/home/site/ab_pow_state";
+
+# APCu state backend (if AB_STORE="apcu")
+# No config needed - APCu handles everything in memory
+# Note: Lost on PHP restart; use for read-heavy sites with file backup
+
+# Database state backend (if AB_STORE="db")
+# Requires: MySQL/MariaDB table (auto-created if missing)
+# fastcgi_param AB_STORE_DB_HOST "127.0.0.1";
+# fastcgi_param AB_STORE_DB_PORT "3306";
+# fastcgi_param AB_STORE_DB_USER "pow_shield";
+# fastcgi_param AB_STORE_DB_PASS "strong-password";
+# fastcgi_param AB_STORE_DB_NAME "pow_shield";
+# fastcgi_param AB_STORE_TABLE "ab_state";
+
+################################################################################
+# CRITICAL: Enforcement Modes (DEFAULT: monitor, PRODUCTION: enforce)
+################################################################################
+
+# Main gate: challenge all gated paths (login, homepage, etc.)
+# Modes: off | monitor | enforce
+# - off:     No gating
+# - monitor: Log events, never block (safe for rollout)
+# - enforce: Block failures (production)
+fastcgi_param AB_GATE_MODE "enforce";
+
+# IP-to-cookie binding: when a cookie is used from a different network
+# Modes: off | monitor | enforce
+# - off:     Cookies work from any IP
+# - monitor: Log mismatches, serve page anyway
+# - enforce: Re-challenge if IP changes (default)
+fastcgi_param AB_BIND_IP "enforce";
+
+# Burst/velocity detection: 40+ requests in 10 seconds
+# Modes: off | monitor | enforce
+# - off:     No burst detection
+# - monitor: Log bursts, no blocking
+# - enforce: Escalate difficulty (20+ bits) for bursts
+fastcgi_param AB_VELOCITY_MODE "enforce";
+
+# User-Agent scoring: tool UAs (curl, python) and headless
+# Modes: off | monitor | enforce
+# - off:     All UAs get same difficulty
+# - monitor: Score tool UAs, never block
+# - enforce: Block empty UA (403), score tool UAs (20 bits), headless (20 bits)
+fastcgi_param AB_UA_MODE "enforce";
+
+# Honeypot: decoy paths that don't exist (/.env, /backup.sql, etc.)
+# Modes: off | monitor | enforce
+# - off:     No honeypot detection
+# - monitor: Log hits, no blocking
+# - enforce: Return 403, block IP for 1 hour, revoke cookies
+fastcgi_param AB_HONEYPOT_MODE "enforce";
+
+# TLS fingerprint binding: JA3/JA4 from Cloudflare
+# Modes: off | monitor | enforce
+# - off:     Ignore TLS fingerprints
+# - monitor: Log mismatches, serve anyway
+# - enforce: Re-challenge if fingerprint changes (requires Cloudflare Bot Mgmt)
+fastcgi_param AB_TLS_BIND "monitor";
+
+# Per-action PoW: login, registration, password-reset, search, comments
+# Modes: off | monitor | enforce (per action)
+# - off:     No per-action PoW
+# - monitor: Log attempts, never block
+# - enforce: Require fresh solve for each action
+fastcgi_param AB_ACTION_MODE "monitor";
+fastcgi_param AB_ACTION_MODE_LOGIN "enforce";
+fastcgi_param AB_ACTION_MODE_REGISTER "monitor";
+fastcgi_param AB_ACTION_MODE_RESET "monitor";
+fastcgi_param AB_ACTION_MODE_SEARCH "enforce";
+fastcgi_param AB_ACTION_MODE_COMMENT "monitor";
+
+# Asset-ratio beacon: monitor if visitors fetch CSS/JS/images
+# Modes: off | monitor | enforce
+# - off:     No beacon
+# - monitor: Log asset ratios, never block
+# - enforce: Revoke cookies with zero beacons (automated scrapers)
+fastcgi_param AB_BEACON_MODE "monitor";
+
+# 404 ratio: monitor if visitors mostly hit non-existent paths
+# Modes: off | monitor | enforce
+# - off:    No 404 tracking
+# - monitor: Log ratios, never block
+# - enforce: Revoke cookies with high 404 ratios (directory scrapers)
+fastcgi_param AB_RATIO404_MODE "monitor";
+
+# Revocation: when a cookie should be revoked (honeypot hit, high 404, etc.)
+# Modes: off | monitor | block
+# - off:    Revoked cookies still work (revocation disabled)
+# - monitor: Log revocations, serve anyway
+# - block:  Return 403 for revoked cookies
+fastcgi_param AB_REVOKE_ACTION "block";
+
+################################################################################
+# OPTIONAL: Challenge Difficulty (Bits)
+################################################################################
+
+# PoW difficulty per tier (leading zero bits in SHA-256 hash)
+# Higher = harder = longer solve time
+# Defaults: 18/20/22/24 (Tier 0/1/2/3)
+# Range: 4-24 bits (minimum 14 recommended)
+fastcgi_param AB_BITS_T0 "18";      # Tier 0: Normal (trustworthy)
+fastcgi_param AB_BITS_T1 "20";      # Tier 1: Suspicious (burst, tool UA)
+fastcgi_param AB_BITS_T2 "22";      # Tier 2: Very suspicious
+fastcgi_param AB_BITS_T3 "24";      # Tier 3: Known-bad
+
+# Minimum difficulty (never go below this)
+# Recommended: 14 (solves in <100 ms on modern hardware)
+fastcgi_param AB_BITS_MIN "14";
+
+################################################################################
+# OPTIONAL: Tier Thresholds (Risk Scoring)
+################################################################################
+
+# Risk score needed to reach each tier
+# Score factors: burst (+20/+35), failures (+25/+45), bot-paths (+25),
+#                tool-UA (+20/+30), prefix-penalty (+40), trusted-cid (-30)
+# Default: 0/20/50/80
+fastcgi_param AB_TIER_T1 "20";      # Score >= 20: Tier 1 (20 bits)
+fastcgi_param AB_TIER_T2 "50";      # Score >= 50: Tier 2 (22 bits)
+fastcgi_param AB_TIER_T3 "80";      # Score >= 80: Tier 3 (24 bits)
+
+################################################################################
+# OPTIONAL: Cookie & Token Configuration
+################################################################################
+
+# Pass cookie TTL (how long visitor can bypass gate after one solve)
+# Default: 21600 seconds (6 hours)
+# Range: 60-604800 (1 minute to 7 days)
+fastcgi_param AB_COOKIE_TTL "21600";
+
+# Challenge token TTL (how long visitor has to solve a challenge)
+# Default: 300 seconds (5 minutes)
+# Range: 30-3600 (30 seconds to 1 hour)
+fastcgi_param AB_CHALLENGE_TTL "300";
+
+# Challenge token binding to IP prefix
+# Default: /24 for IPv4, /56 for IPv6
+fastcgi_param AB_BIND_V4_BITS "24";
+fastcgi_param AB_BIND_V6_BITS "56";
+
+# Action-specific token TTL (solve fresh for login, search, etc.)
+# Default: 120 seconds (2 minutes)
+# Range: 20-120
+fastcgi_param AB_ACTION_TTL "120";
+
+################################################################################
+# OPTIONAL: Trusted Proxies (Behind CDN or Load Balancer)
+################################################################################
+
+# List of trusted proxy IP addresses/ranges (one per line)
+# CloudFlare ranges included as example
+# CRITICAL: Only trust actual proxies you control
+# Format: One CIDR range per line
+fastcgi_param AB_TRUSTED_PROXIES_FILE "/etc/cloudflare-ips.txt";
+
+# Header name containing real client IP from proxy
+# Common: CF-Connecting-IP (Cloudflare), X-Forwarded-For (generic)
+fastcgi_param AB_REALIP_HEADER "CF-Connecting-IP";
+
+# TLS fingerprint source (JA3/JA4 from Cloudflare)
+# Options: off | cloudflare | <custom-header>
+fastcgi_param AB_TLS_FINGERPRINT_SRC "cloudflare";
+
+# Whether to trust TLS fingerprints (requires Cloudflare Bot Management)
+# Options: off | soft (monitor, escalate) | hard (re-challenge/block)
+fastcgi_param AB_FP_TRUST "soft";
+
+################################################################################
+# OPTIONAL: Fail-Open (Emergency Bypass)
+################################################################################
+
+# If PoW gate crashes, serve site anyway
+# DANGEROUS: Only use during rollout/emergency
+# Default: 0 (fail-closed: errors return 503)
+# Options: 0 (closed) | 1 (open)
+fastcgi_param AB_FAIL_OPEN "0";
+
+################################################################################
+# OPTIONAL: Excluded Paths (Never Gated)
+################################################################################
+
+# Paths exempt from gating (whole-segment prefix match)
+# Examples: /api/health, /metrics, /static/
+# Default: (empty - all paths gated unless specified)
+fastcgi_param AB_EXCLUDE_PATHS "/health,/metrics,/.well-known/acme-challenge";
+
+################################################################################
+# OPTIONAL: Gating Methods
+################################################################################
+
+# HTTP methods to gate (GET, POST, etc.)
+# Default: GET,HEAD (page navigation)
+# Add POST to gate form submissions
+fastcgi_param AB_GATE_METHODS "GET,HEAD,POST";
+
+################################################################################
+# OPTIONAL: Honeypot Configuration
+################################################################################
+
+# Decoy paths (don't exist on your site, lure scrapers)
+# Default: /.env, /.git, /backup.sql, /dump.sql, /internal-backup, etc.
+fastcgi_param AB_HONEYPOT_PATHS "/.env,/.env.local,/.git,/backup.sql,/dump.sql,/internal-backup,/config.php,/wp-config.php";
+
+# Hidden link to honeypot (crawlers follow, humans don't)
+# Default: /internal-backup/
+fastcgi_param AB_HONEYPOT_LINK "/internal-backup/";
+
+# How long to block an IP after honeypot hit
+# Default: 3600 (1 hour)
+fastcgi_param AB_HONEYPOT_BLOCK_TTL "3600";
+
+# Whether to block IP at all (vs. just revoke cookies)
+# Default: 1 (yes, block the IP)
+fastcgi_param AB_HONEYPOT_BLOCK_IP "1";
+
+################################################################################
+# OPTIONAL: Logging Configuration
+################################################################################
+
+# Log directory (decisions, signals, events)
+# Default: AB_STATE_DIR/log/
+# Must be writable by PHP, not web-accessible
+fastcgi_param AB_LOG_DIR "/home/site/ab_pow_state/log";
+
+# Log level: off | errors | all
+# - off:     No logging
+# - errors:  Only failures and signals
+# - all:     All events (verbose, big files)
+fastcgi_param AB_LOG_LEVEL "all";
+
+# Log retention (days)
+# Default: 30 days
+fastcgi_param AB_LOG_RETENTION "30";
+
+################################################################################
+# OPTIONAL: Challenge Page Customization
+################################################################################
+
+# Challenge page status code (200 or 429)
+# 200: Looks like a normal page (search engines see interstitial)
+# 429: Too Many Requests (clearer signal to bots/CDN)
+fastcgi_param AB_CHALLENGE_STATUS "200";
+
+# Meme/image on challenge page
+# Options: URL to image, /path/to/image.jpg, or "none"
+# Default: GitHub raw content (requires internet)
+fastcgi_param AB_MEME_SRC "/assets/img/clank.jpg";
+
+# Footer GIF on challenge page
+# Default: lassiter.eu hosted GIF
+fastcgi_param AB_FOOTER_GIF_SRC "https://lassiter.eu/footer.gif";
+
+# Show version label on challenge page
+# Default: 1 (show "PoW Shield v3.0.0")
+fastcgi_param AB_SHOW_VERSION "1";
+
+# CSP origins for images, fonts, etc.
+# Default: Self only
+fastcgi_param AB_CSP_ORIGINS "https://cdn.example.com https://fonts.googleapis.com";
+
+################################################################################
+# OPTIONAL: Debugging
+################################################################################
+
+# Debug mode (log extra info, show diagnostics)
+# Default: 0 (off)
+# Set to 1 and add ?debug=1 to URL to see debugging info
+fastcgi_param AB_POW_DEBUG "0";
+
+# Debug allowlist (which IPs can see debug info)
+# Default: 127.0.0.1
+fastcgi_param AB_POW_DEBUG_ALLOWLIST "127.0.0.1,192.168.1.0/24";
+
+################################################################################
+# OPTIONAL: Custom URLs (for Embedders)
+################################################################################
+
+# Custom verify endpoint (WordPress plugin may use this)
+# Default: /__ab/pow-verify.php
+fastcgi_param AB_VERIFY_URL "/__ab/pow-verify.php";
+
+# Custom solver URL (custom JS solver path)
+# Default: /__ab/solver.js
+fastcgi_param AB_SOLVER_URL "/__ab/solver.js";
+
+################################################################################
+# RECOMMENDED STARTING TEMPLATE
+################################################################################
+# 
+# For NEW PRODUCTION DEPLOYMENT, use this minimal config:
+#
+# fastcgi_param AB_POW_SECRET "your-256-bit-hex-here";
+# fastcgi_param AB_STORE "file";
+# fastcgi_param AB_STATE_DIR "/path/to/state";
+# fastcgi_param AB_GATE_MODE "enforce";
+# fastcgi_param AB_BIND_IP "enforce";
+# fastcgi_param AB_VELOCITY_MODE "enforce";
+# fastcgi_param AB_UA_MODE "enforce";
+# fastcgi_param AB_HONEYPOT_MODE "enforce";
+# fastcgi_param AB_ACTION_MODE_SEARCH "enforce";
+# fastcgi_param AB_REALIP_HEADER "CF-Connecting-IP";
+# fastcgi_param AB_TRUSTED_PROXIES_FILE "/etc/cloudflare-ips.txt";
+#
+# ROLLOUT TEMPLATE (safer):
+#
+# Start with all *_MODE set to "monitor", then switch to "enforce" after a few days
+#
+# fastcgi_param AB_GATE_MODE "monitor";
+# fastcgi_param AB_BIND_IP "monitor";
+# fastcgi_param AB_VELOCITY_MODE "monitor";
+# fastcgi_param AB_UA_MODE "monitor";
+# fastcgi_param AB_HONEYPOT_MODE "monitor";
+# fastcgi_param AB_ACTION_MODE_SEARCH "monitor";
+
+################################################################################
+# VERSION
+################################################################################
+# Template for PoW Shield v3.0.0-main
+# Last updated: 2026-12-10
+# Reference: https://github.com/AfterPacket/pow-shield-php/docs/CONFIG.md
+################################################################################
