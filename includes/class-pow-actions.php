@@ -414,7 +414,8 @@ final class Pow_Shield_Actions
             }
         };
         $walk(is_array($_GET) ? $_GET : [], '');
-        $path = (string)strtok((string)($r->uri !== '' ? $r->uri : '/'), '?');
+        // Preserve the original URI with query string; extract path and query parts
+        [$path, $qs] = array_pad(explode('?', (string)($r->uri !== '' ? $r->uri : '/'), 2), 2, '');
         $name = esc_html(wp_specialchars_decode((string)get_bloginfo('name'), ENT_QUOTES));
         echo '<!doctype html><html lang="' . esc_attr(get_bloginfo('language')) . '"><head><meta charset="utf-8">'
             . '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">'
@@ -422,7 +423,7 @@ final class Pow_Shield_Actions
             . '<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32em;margin:12vh auto;padding:0 1em;color:#222}[data-pow-status]{display:block;margin:1em 0;font-weight:600}</style></head><body><main>'
             . '<h1>' . esc_html__('Running a short security check…', 'pow-shield') . '</h1>'
             . ($tried ? '<p role="alert">' . esc_html(PowAction::MESSAGE) . '</p>' : '')
-            . '<form method="get" action="' . esc_url($path) . '"' . ($tried ? '' : ' data-pow-autosubmit') . ' data-pow-action="search" data-pow-account="">' . $hidden
+            . '<form method="get" action="' . esc_url($path . ($qs !== '' ? '?' . $qs : '')) . '"' . ($tried ? '' : ' data-pow-autosubmit') . ' data-pow-action="search" data-pow-account="">' . $hidden
             . '<input type="hidden" name="pow_action" value="search"><input type="hidden" name="pow_token" value=""><input type="hidden" name="pow_counter" value="">'
             . '<span data-pow-status role="status" aria-live="polite"></span>'
             . '<noscript><p>' . esc_html__('JavaScript is required for this search.', 'pow-shield') . '</p></noscript>'
