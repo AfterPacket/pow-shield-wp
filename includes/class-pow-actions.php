@@ -381,14 +381,57 @@ final class Pow_Shield_Actions
         return ($ok && is_array($p) && is_string($p['cid'] ?? null)) ? $p['cid'] : 'ip:' . $r->ip;
     }
 
+    /** Detect if this is a real browser request (vs API client, tool, etc). Browsers show challenge page, tools show 403 JSON. */
+    private static function is_browser_request(PowRequest $r, bool $get): bool
+    {
+        // Must be GET request to be a browser
+        if (!$get || $r->method !== 'GET') {
+            return false;
+        }
+        
+        // Check User-Agent: exclude known tools
+        $ua = (string)($r->headers['user-agent'] ?? '');
+        if ($ua === '') {
+            return false; // Empty UA = tool, not browser
+        }
+        
+        // Known tool patterns that should get 403, not challenge page
+        $tool_patterns = ['curl', 'wget', 'python', 'perl', 'php', 'java', 'node', 'nmap', 'masscan', 'nikto'];
+        foreach ($tool_patterns as $pattern) {
+            if (stripos($ua, $pattern) !== false) {
+                return false; // Tool UA = should get 403
+            }
+        }
+        
+        // Real browsers usually include one of these in Accept header or UA
+        // Chrome, Firefox, Safari, Edge, Opera, etc.
+        $browser_patterns = ['mozilla', 'chrome', 'safari', 'firefox', 'edge', 'opera', 'opr/'];
+        foreach ($browser_patterns as $pattern) {
+            if (stripos($ua, $pattern) !== false) {
+                return true; // Real browser UA
+            }
+        }
+        
+        // Also check Accept header as secondary signal
+        $accept = (string)($r->headers['accept'] ?? '');
+        if (stripos($accept, 'text/html') !== false) {
+            return true; // Accepts HTML = likely a browser
+        }
+        
+        // Default: treat as browser if it's a GET with User-Agent
+        // (conservative: errors on the side of showing challenge page, not 403)
+        return $ua !== '';
+    }
+
     /** Enforced failure on a search request: an interstitial that solves the work by itself, or 403 for non-browsers. Never returns. */
     private static function search_refusal(PowRequest $r, bool $tried, bool $get): void
     {
         nocache_headers();
         header('X-Robots-Tag: noindex, nofollow');
         header('X-Content-Type-Options: nosniff');
-        $html = $get && $r->method === 'GET' && stripos((string)($r->headers['accept'] ?? ''), 'text/html') !== false;
+        $html = self::is_browser_request($r, $get);
         if (!$html) {
+            // Non-browser: return JSON error
             PowUtil::status(403);
             if ($r->method !== 'HEAD') {
                 header('Content-Type: application/json; charset=utf-8');
@@ -396,9 +439,11 @@ final class Pow_Shield_Actions
             }
             exit;
         }
+        // Browser: show challenge page
         PowUtil::status(200);            // the interstitial itself is a normal page; it submits the search again once the work is done
         header('Content-Type: text/html; charset=utf-8');
 
+        // Build form with all query parameters (excluding PoW-specific ones)
         $hidden = '';
         $walk = static function (array $a, string $prefix) use (&$walk, &$hidden): void {
             foreach ($a as $k => $v) {
@@ -414,11 +459,15 @@ final class Pow_Shield_Actions
             }
         };
         $walk(is_array($_GET) ? $_GET : [], '');
+        
         // Preserve the original URI with query string; extract path and query parts
         [$path, $qs] = array_pad(explode('?', (string)($r->uri !== '' ? $r->uri : '/'), 2), 2, '');
         $name = esc_html(wp_specialchars_decode((string)get_bloginfo('name'), ENT_QUOTES));
+        
+        // Show browser challenge page (auto-submit form with solver)
         echo '<!doctype html><html lang="' . esc_attr(get_bloginfo('language')) . '"><head><meta charset="utf-8">'
-            . '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1">'  
+            . '<meta name="robots" content="noindex,nofollow">'
             . '<title>' . esc_html__('Security check', 'pow-shield') . ' - ' . $name . '</title>'
             . '<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32em;margin:12vh auto;padding:0 1em;color:#222}[data-pow-status]{display:block;margin:1em 0;font-weight:600}</style></head><body><main>'
             . '<h1>' . esc_html__('Running a short security check…', 'pow-shield') . '</h1>'
