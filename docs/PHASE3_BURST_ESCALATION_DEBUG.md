@@ -57,7 +57,7 @@ If requests arrive slower than 1 per 2 seconds, early requests expire before rea
 ```bash
 # SLOW test (submits over 40 seconds)
 for i in {1..40}; do
-  curl -s "https://lassiter.eu/?id=$i" | grep BITS
+  curl -s "https://your-domain.com/?id=$i" | grep BITS
   sleep 1  # 1 second between requests
 done
 # Expected: First 30 get 18, last 10 get 20
@@ -74,8 +74,8 @@ Burst counter is keyed by IP address. If requests come from different IPs:
 **Test to confirm:**
 ```bash
 # Check if all requests from same IP
-curl -s -H 'X-Forwarded-For: 1.2.3.4' "https://lassiter.eu/" | grep -o 'Remote-Addr: [^<]*'
-curl -s -H 'X-Forwarded-For: 5.6.7.8' "https://lassiter.eu/" | grep -o 'Remote-Addr: [^<]*'
+curl -s -H 'X-Forwarded-For: 1.2.3.4' "https://your-domain.com/" | grep -o 'Remote-Addr: [^<]*'
+curl -s -H 'X-Forwarded-For: 5.6.7.8' "https://your-domain.com/" | grep -o 'Remote-Addr: [^<]*'
 # Should both show same IP if behind Cloudflare/proxy
 ```
 
@@ -92,7 +92,7 @@ Some requests might not call `Challenge::render()`, so they don't trigger burst 
 ```bash
 # Verify all requests hit challenge endpoint
 for i in {1..50}; do
-  curl -s -v "https://lassiter.eu/?id=$i" 2>&1 | grep -E '< HTTP|challenge|pow'
+  curl -s -v "https://your-domain.com/?id=$i" 2>&1 | grep -E '< HTTP|challenge|pow'
 done | sort | uniq -c
 # All should show challenge/pow logic
 ```
@@ -104,7 +104,7 @@ done | sort | uniq -c
 ### Step 1: Confirm Your IP
 
 ```bash
-curl -s https://lassiter.eu/ | grep -i 'your.*ip\|remote.*addr\|x-forwarded'
+curl -s https://your-domain.com/ | grep -i 'your.*ip\|remote.*addr\|x-forwarded'
 # Should always show same IP if connected directly
 # Should show Cloudflare edge IP if behind Cloudflare
 ```
@@ -116,7 +116,7 @@ This ensures all requests arrive within 60-second window:
 ```bash
 # Submit 50 rapid requests in parallel (all start at same time)
 time for i in {1..50}; do
-  curl -s "https://lassiter.eu/?id=$(date +%s)_$i" &
+  curl -s "https://your-domain.com/?id=$(date +%s)_$i" &
 done | wait
 
 # Count results
@@ -128,7 +128,7 @@ done | wait
 ```bash
 # Submit 50 requests back-to-back (1-2 per second)
 for i in {1..50}; do
-  bits=$(curl -s "https://lassiter.eu/?id=$(date +%s)_$i" | grep -o "data-pow-bits=\"[0-9]*\"" | cut -d'"' -f2)
+  bits=$(curl -s "https://your-domain.com/?id=$(date +%s)_$i" | grep -o "data-pow-bits=\"[0-9]*\"" | cut -d'"' -f2)
   echo "Request $i: $bits bits"
 done
 ```
@@ -160,7 +160,7 @@ tail -100 /home/lassiter/ab_pow_state/log/*current* | grep -i 'burst\|score'
 
 ```bash
 # If AB_POW_DEBUG=1 is configured, add ?debug=1 to see the score breakdown
-curl -s 'https://lassiter.eu/?debug=1' 2>&1 | grep -A5 'score\|why\|burst'
+curl -s 'https://your-domain.com/?debug=1' 2>&1 | grep -A5 'score\|why\|burst'
 
 # Look for:
 # - "burst: 31" (counter value)
@@ -209,7 +209,7 @@ This pattern suggests:
 ### Test 1: Rapid Parallel Requests (5 seconds)
 ```bash
 time for i in {1..50}; do
-  curl -s "https://lassiter.eu/?req=$i" &
+  curl -s "https://your-domain.com/?req=$i" &
 done | wait
 # Count 18 vs 20 bits in output
 ```
@@ -219,7 +219,7 @@ Should see: 30× 18 bits, 20× 20 bits
 ### Test 2: Sequential Requests (slow, 1 per second)
 ```bash
 for i in {1..50}; do
-  bits=$(curl -s "https://lassiter.eu/?req=$i" | grep -o 'bits="[0-9]*"' | head -1)
+  bits=$(curl -s "https://your-domain.com/?req=$i" | grep -o 'bits="[0-9]*"' | head -1)
   echo "Request $i: $bits"
   sleep 1
 done

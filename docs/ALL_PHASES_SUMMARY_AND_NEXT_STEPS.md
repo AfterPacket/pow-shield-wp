@@ -26,12 +26,12 @@ Browser accessing `/?s=test` with homepage cookie got 403 error instead of chall
 ```bash
 # Test 1: Browser with cookie accessing search
 # Should show challenge page (not 403)
-curl -b "abp=your_pass_cookie" "https://lassiter.eu/?s=test" | head -20
+curl -b "abp=your_pass_cookie" "https://your-domain.com/?s=test" | head -20
 # Look for: <h1>Running a short security check…</h1>
 
 # Test 2: curl without action token
 # Should return 403 JSON
-curl "https://lassiter.eu/?s=test" | grep -o 'pow-required\|challenge'
+curl "https://your-domain.com/?s=test" | grep -o 'pow-required\|challenge'
 # Expected: {"error":"pow-required","action":"search"}
 ```
 
@@ -63,7 +63,7 @@ When a user fails authentication, difficulty should increase. Testing this requi
 **Test 1: Wrong Password Attempts**
 ```bash
 # Get login page
-curl -s https://lassiter.eu/wp-login.php > /tmp/login.html
+curl -s https://your-domain.com/wp-login.php > /tmp/login.html
 
 # Extract nonce
 nonce=$(grep -o 'name="_wpnonce" value="[^"]*"' /tmp/login.html | cut -d'"' -f4)
@@ -71,12 +71,12 @@ nonce=$(grep -o 'name="_wpnonce" value="[^"]*"' /tmp/login.html | cut -d'"' -f4)
 # Try wrong password 10 times
 for i in {1..10}; do
   curl -s -d "log=admin&pwd=wrongpass_$i&_wpnonce=$nonce&redirect_to=&testcookie=1" \
-    https://lassiter.eu/wp-login.php > /dev/null 2>&1 &
+    https://your-domain.com/wp-login.php > /dev/null 2>&1 &
 done
 wait
 
 # Get new login page and check difficulty
-curl -s https://lassiter.eu/wp-login.php | grep -o 'data-pow-bits="[0-9]*"'
+curl -s https://your-domain.com/wp-login.php | grep -o 'data-pow-bits="[0-9]*"'
 # Expected: 20 or higher (not 18)
 ```
 
@@ -152,7 +152,7 @@ Request 40: arrives at 1:05 → burst expires, resets to ~20 (requests 1-20 expi
 ```bash
 # 50 requests all starting at same time
 time for i in {1..50}; do
-  curl -s "https://lassiter.eu/?id=$(date +%s)_$i" &
+  curl -s "https://your-domain.com/?id=$(date +%s)_$i" &
 done | wait
 
 # Output: Should show first ~30 with "18 bits", rest with "20 bits"
@@ -164,7 +164,7 @@ Expected: ✅ 30× 18, 20× 20
 ```bash
 # 50 requests spread over 50 seconds
 for i in {1..50}; do
-  bits=$(curl -s "https://lassiter.eu/?id=$i" | grep -o 'bits="[0-9]*"' | head -1)
+  bits=$(curl -s "https://your-domain.com/?id=$i" | grep -o 'bits="[0-9]*"' | head -1)
   echo "Request $i: $bits"
   sleep 1
 done
@@ -177,7 +177,7 @@ Real bug in burst detection. Debug with:
 ```bash
 # Enable AB_POW_DEBUG in nginx config
 # Then test with:
-curl 'https://lassiter.eu/?debug=1' | grep -o 'score:[0-9]*\|burst:[0-9]*'
+curl 'https://your-domain.com/?debug=1' | grep -o 'score:[0-9]*\|burst:[0-9]*'
 # Should show score >= 20 when burst > 30
 ```
 
