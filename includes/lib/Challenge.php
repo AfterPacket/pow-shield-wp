@@ -56,6 +56,35 @@ final class PowChallenge
         return $ctx;
     }
 
+    /**
+     * The two pictures of the challenge page, hot-linked by default so a fresh install needs no local files:
+     *   meme   the repository's own asset on GitHub (assets/img/clank.jpg on `main`)
+     *   footer the author's live GIF (https://lassiter.eu/assets/img/5465.gif).  Cloudflare Hotlink Protection on that zone answers a FOREIGN Referer with
+     *          error 1011 and lets Referer-less requests through (verified): the page sends no Referer (Referrer-Policy: no-referrer + referrerpolicy on the
+     *          <img>), so keep both.
+     * Both are fetched by the visitor's browser WITHOUT a Referer (Referrer-Policy: no-referrer), but GitHub / the author's server do see the visitor's IP and
+     * User-Agent.  Prefer your own copy?  AB_MEME_SRC=/assets/img/clank.jpg (same-origin path), AB_FOOTER_GIF=none (or a path).
+     */
+    public const DEFAULT_MEME = 'https://raw.githubusercontent.com/AfterPacket/pow-shield-php/main/assets/img/clank.jpg';
+    public const DEFAULT_FOOTER = 'https://lassiter.eu/assets/img/5465.gif';
+
+    /** A picture setting: `none` = hidden (''), a clean same-site path or https URL = itself, anything else (http://, //host, junk) = the default. */
+    private static function imageSetting(string $name, string $default): string
+    {
+        $v = trim(PowConfig::get($name));
+        if (strtolower($v) === 'none') {
+            return '';
+        }
+        $u = $v !== '' ? self::cleanUrl($v) : null;
+        return ($u === null || strncmp($u, 'http://', 7) === 0) ? $default : $u;     // an http:// picture on an https page is mixed content anyway
+    }
+
+    /** `https://host[:port]` of an absolute https URL (what the CSP img-src needs), null for a same-origin path. */
+    private static function imageOrigin(string $u): ?string
+    {
+        return preg_match('#^(https://[A-Za-z0-9.-]+(?::\d{1,5})?)/#', $u, $m) === 1 ? $m[1] : null;
+    }
+
     /** Accepts a same-site absolute path or an http(s) URL without control characters; null otherwise. */
     private static function cleanUrl(string $u): ?string
     {
@@ -167,11 +196,23 @@ final class PowChallenge
             }
         }
 
+        // The two pictures of the page.  Same-origin paths need nothing; an absolute https URL is allowed and its ORIGIN (only that) is added
+        // to the CSP img-src.  `none` hides the picture.  Anything that is not a clean path / URL falls back to the default.
+        $memeSrc = self::imageSetting('AB_MEME_SRC', self::DEFAULT_MEME);
+        $footerGif = self::imageSetting('AB_FOOTER_GIF', self::DEFAULT_FOOTER);
+        $imgOrigins = '';
+        foreach (array_unique(array_filter([self::imageOrigin($memeSrc), self::imageOrigin($footerGif)])) as $o) {
+            if (strpos($origins . ' ', ' ' . $o . ' ') === false) {
+                $imgOrigins .= ' ' . $o;
+            }
+        }
+
         $status = PowConfig::int('AB_CHALLENGE_STATUS', 200, 200, 599);
         if (!headers_sent()) {
             PowUtil::status($status);
             header('Content-Type: text/html; charset=utf-8');
-            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+            // no-transform: CDNs (Cloudflare Rocket Loader / auto-minify) must not rewrite the page - it carries a nonce CSP
+            header('Cache-Control: no-store, no-cache, no-transform, must-revalidate, max-age=0');
             header('Pragma: no-cache');
             header('Expires: 0');
             header('CDN-Cache-Control: no-store');                 // CDN edge caches (Cloudflare, Fastly, ...)
@@ -185,7 +226,7 @@ final class PowChallenge
             header('Permissions-Policy: geolocation=(), microphone=(), camera=()');
             header(
                 "Content-Security-Policy: default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; "
-                . "img-src 'self' data:$origins; style-src 'nonce-$nonce'; script-src 'nonce-$nonce'; worker-src 'self'; connect-src 'self'$origins"
+                . "img-src 'self' data:$origins$imgOrigins; style-src 'nonce-$nonce'; script-src 'nonce-$nonce'; worker-src 'self'; connect-src 'self'$origins"
             );
         }
 
@@ -193,8 +234,8 @@ final class PowChallenge
             'headline' => $headline, 'subtext' => $subtext, 'bits' => $bits, 'ttl' => $ttl,
             'isMobile' => $isMobile, 'isPrivacy' => $isPrivacy, 'token' => $token, 'target' => $target,
             'debug' => $debug, 'nonce' => $nonce, 'base' => $base, 'verifyUrl' => $verifyUrl, 'solverUrl' => $solverUrl,
-            'memeSrc' => PowConfig::get('AB_MEME_SRC', '/assets/img/clank.jpg'),
-            'footerGif' => PowConfig::get('AB_FOOTER_GIF', '/assets/img/ahah.gif'),
+            'memeSrc' => $memeSrc,
+            'footerGif' => $footerGif,
             'css' => (string)@file_get_contents(__DIR__ . '/challenge.css.txt'),
             'showVersion' => PowVersion::visible(),
             'versionLabel' => PowVersion::label(),

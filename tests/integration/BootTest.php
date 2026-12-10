@@ -31,7 +31,7 @@ T::test('a real WordPress site with the plugin boots; visitors get the challenge
         $r = $c->get('/');
         T::eq(200, $r['status'], substr($r['body'], 0, 300) . $s->debugLog());
         T::ok(tw_is_challenge($r), 'challenge page on the front page');
-        T::contains('PoW Shield v2.0.0-dev', $r['body'], 'plugin version in the challenge footer');
+        T::contains('PoW Shield v3.0.0-main', $r['body'], 'plugin version in the challenge footer');
         T::eq(200, $c->get('/robots.txt')['status']);
         T::notContains('pow_shield_verify', $c->get('/robots.txt')['body']);
     });

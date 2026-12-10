@@ -3,7 +3,7 @@
  * Plugin Name: PoW Shield
  * Plugin URI:  https://github.com/AfterPacket/pow-shield-wp
  * Description: Proof-of-Work gateway for WordPress: no CAPTCHA, no third-party services.  Authoritative pass-cookie verification, single-use challenges, network/TLS binding, per-request PoW for login/registration/reset/comments/search, honeypots and behavioural detection.
- * Version:     2.0.0-dev
+ * Version:     3.0.0-main
  * Author:      AfterPacket
  * Author URI:  https://github.com/AfterPacket
  * License:     GPL-3.0-or-later
@@ -21,7 +21,7 @@ if (!defined('ABSPATH')) {
 
 // Product version of the PLUGIN (shown on the challenge page).  The bundled core library has its own version: includes/lib/SOURCE.
 // Keep in sync: the "Version:" header above, readme.txt "Stable tag", README badge, CHANGELOG (php scripts/set-version.php --check).
-define('POW_SHIELD_VERSION', '2.0.0-dev');
+define('POW_SHIELD_VERSION', '3.0.0-main');
 define('POW_SHIELD_FILE', __FILE__);
 define('POW_SHIELD_DIR', plugin_dir_path(__FILE__));
 define('POW_SHIELD_URL', plugin_dir_url(__FILE__));

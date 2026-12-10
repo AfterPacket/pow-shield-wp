@@ -1,6 +1,6 @@
 /*
  * pow-shield action helper: per-request proof-of-work for sensitive forms (login, registration, password reset, search, comments).
- * @version 3.0.0-dev
+ * @version 3.0.0-main
  *
  * Usage (see pow_action_form_attrs() / pow_action_form_fields() in PHP, or the WordPress plugin):
  *   <form method="post" data-pow-action="login" data-pow-account="username"> ... hidden pow_token / pow_counter ... </form>

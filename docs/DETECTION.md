@@ -1,4 +1,4 @@
-# Behavioural detection and revocation (PoW Shield for WordPress 2.0.0-dev)
+# Behavioural detection and revocation (PoW Shield for WordPress 3.0.0-main)
 
 The algorithms are the core library's (`includes/lib/Detect.php`, `Revoke.php`, `Risk.php`; reference: pow-shield-php `docs/DETECTION.md`).  This page lists what is different or specific on WordPress.
 

@@ -1,6 +1,6 @@
 # ⚡ PoW Shield — WordPress plugin
 
-[![Version](https://img.shields.io/badge/version-2.0.0--dev-orange.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.0.0--main-orange.svg)](CHANGELOG.md)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPLv3-green.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
 [![WordPress 5.9+](https://img.shields.io/badge/wordpress-5.9+-blue.svg)](https://wordpress.org/)
 [![PHP 8+](https://img.shields.io/badge/php-8.0+-blue.svg)](https://www.php.net/)
@@ -9,7 +9,7 @@ A **Proof-of-Work gateway** for WordPress: no CAPTCHA, no third-party services, 
 plugin verifies the resulting signed cookie in PHP on **every** request, and sensitive actions (login, registration, password reset, comments, search) can require
 fresh work per request.  It works at the PHP level with **Apache or nginx** (no server configuration needed).
 
-**Version:** 2.0.0-dev (see [`VERSION`](VERSION) and [`CHANGELOG.md`](CHANGELOG.md)).  The security logic is the bundled
+**Version:** 3.0.0-main (see [`VERSION`](VERSION) and [`CHANGELOG.md`](CHANGELOG.md)).  The security logic is the bundled
 [pow-shield-php](https://github.com/AfterPacket/pow-shield-php) core library (`includes/lib`, token format `v3`); this plugin decides *which* requests are gated and connects
 the library to WordPress.
 
@@ -19,7 +19,7 @@ the library to WordPress.
 
 ---
 
-## What's new in 2.0 (security rewrite)
+## What's new in 3.0 (security rewrite completed)
 
 - **Authoritative verification in PHP** on every gated request (HMAC-SHA-256 cookie `abp=v3.<payload>.<mac>`, HKDF sub-keys per purpose, `typ`/`alg` tags, no asymmetric crypto)
 - **Single-use challenge tokens** bound to the visitor's network prefix and User-Agent; the pass carries a random 128-bit id → per-cookie rate limit and server-side revocation

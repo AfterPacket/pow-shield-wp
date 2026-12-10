@@ -11,7 +11,7 @@ T::test('settings page: administrators only, saves through the settings API, esc
         $page = $admin->get('/wp-admin/options-general.php?page=pow-shield');
         T::eq(200, $page['status'], substr(strip_tags($page['body']), 0, 300) . $s->debugLog());
         T::contains('PoW Shield', $page['body']);
-        T::contains('v2.0.0-dev', $page['body']);
+        T::contains('v3.0.0-main', $page['body']);
         T::contains('Signing secret', $page['body']);
         T::contains('State store', $page['body']);
         T::contains('pow_shield_settings[AB_COOKIE_TTL]', $page['body']);

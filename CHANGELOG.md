@@ -3,7 +3,7 @@
 Format: [Keep a Changelog](https://keepachangelog.com/).  No version is tagged or released from the `dev` branch.  The plugin version (this file, `VERSION`) is independent of the bundled core library
 (`includes/lib/SOURCE`, [pow-shield-php](https://github.com/AfterPacket/pow-shield-php)).
 
-## [2.0.0-dev] - Unreleased (branch `dev`)
+## [3.0.0-main] - Unreleased (branch `dev`, build label `main` from core library)
 
 ### Tests with a real browser
 

@@ -1,6 +1,6 @@
 # Architecture
 
-> PoW Shield for WordPress 2.0.0-dev on pow-shield-php 3.0.0-dev.
+> PoW Shield for WordPress 3.0.0-main on pow-shield-php 3.0.0-main.
 
 ```
 pow-shield.php            bootstrap: constants, activation (table, secret, migration, cron), upgrade check

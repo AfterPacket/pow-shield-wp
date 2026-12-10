@@ -36,9 +36,11 @@ $js = static function ($v): string {
     <div class="card">
       <div class="hero">
 
+<?php if ($memeSrc !== ''): ?>
         <div class="meme" aria-hidden="true">
           <img src="<?= $h($memeSrc) ?>" alt="">
         </div>
+<?php endif; ?>
 
         <h1 class="title"><?= $h($headline) ?></h1>
         <div class="sub"><?= $h($subtext) ?> This site uses a lightweight proof-of-work check to reduce abusive traffic.
@@ -67,7 +69,9 @@ $js = static function ($v): string {
 
         <div class="pow-footer" role="contentinfo">
           <div class="pow-credit">
-            <img class="gifmark" src="<?= $h($footerGif) ?>" alt="" aria-hidden="true" loading="lazy">
+<?php if ($footerGif !== ''): ?>
+            <img class="gifmark" src="<?= $h($footerGif) ?>" alt="" aria-hidden="true" loading="lazy" referrerpolicy="no-referrer">
+<?php endif; ?>
             <span class="txt"><?= $h($showVersion ? $versionLabel : 'PoW Shield') ?> • Created By&nbsp;<a href="https://github.com/AfterPacket" target="_blank" rel="noopener noreferrer nofollow">AfterPacket</a></span>
           </div>
         </div>
@@ -76,7 +80,7 @@ $js = static function ($v): string {
     </div>
   </div>
 
-<script nonce="<?= $h($nonce) ?>">
+<script nonce="<?= $h($nonce) ?>" data-cfasync="false">
 (() => {
   'use strict';
   const TOKEN  = <?= $js($token) ?>;

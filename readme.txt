@@ -4,7 +4,7 @@ Tags: security, bot protection, proof of work, anti-bot, login protection
 Requires at least: 5.9
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 2.0.0-dev
+Stable tag: 3.0.0-main
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -14,7 +14,7 @@ Proof-of-Work bot shield for WordPress. No CAPTCHA, no third-party services, no 
 
 PoW Shield makes automation pay for access instead of asking visitors to prove they are human. Every visitor's browser solves a small SHA-256 puzzle once; a signed cookie is then verified in PHP on every request. Sensitive actions (login, registration, password reset, comments, search) can require fresh work per request.
 
-**What 2.0 changes (security rewrite):**
+**What 3.0 changes (security rewrite completed):**
 
 * Authoritative PHP verification of an HMAC-SHA-256 pass cookie (HKDF sub-keys, type/alg tags, no asymmetric crypto)
 * Single-use challenge tokens bound to the visitor's network prefix and User-Agent; per-cookie rate limit and revocation
@@ -55,14 +55,20 @@ Yes - "Excluded paths": one path prefix per line (whole segments, canonical path
 
 == Changelog ==
 
+= 3.0.0-main =
+* Final audit fixes F1-F7 for the pow-shield-php v3.0.0-main core (honeypot rate limiting, remedies for empty UA, trusted-proxy fixes, bypass prevention, logging gaps).
+* See CHANGELOG.md in the plugin directory for details.
+
 = 2.0.0-dev =
 * Security rewrite on the pow-shield-php v3 core: authoritative cookie verification, single-use tokens, network binding, bounded atomic state, path-based exemptions, opt-in XML-RPC.
-* See CHANGELOG.md in the plugin directory for details and the migration notes.
 
 = 1.0.3 =
 * wp-login.php gated by default; failed logins feed the risk engine.
 
 == Upgrade Notice ==
+
+= 3.0.0-main =
+Minor fixes from final audit of v3.0.0. See CHANGELOG.md and docs/SECURITY-FINDINGS.md.
 
 = 2.0.0-dev =
 Security rewrite. Visitors solve one new challenge (the cookie format changed). On upgraded sites the new coverage (POST, REST, admin-ajax, XML-RPC, wp-admin) starts in monitor mode: read the decision log, then switch to enforce. "Excluded paths" entries that were URL substrings are dropped and listed in the settings - re-add real path prefixes. See docs/MIGRATION.md.

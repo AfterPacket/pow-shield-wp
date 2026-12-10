@@ -1,6 +1,6 @@
 # Configuration reference
 
-> PoW Shield for WordPress 2.0.0-dev.  Every library setting is an `AB_*` name.
+> PoW Shield for WordPress 3.0.0-main.  Every library setting is an `AB_*` name.
 
 Where a value comes from (first match wins): the process environment / `$_SERVER` → a PHP constant of the same name in `wp-config.php` (the settings field is then **locked**) → *Settings → PoW Shield* (one option, `pow_shield_settings`;
 only values that differ from the default are stored) → computed WordPress defaults (asset URLs, cookie domain, log directory, secure-cookie flag, CSP origins) → the library default.

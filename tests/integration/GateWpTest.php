@@ -249,7 +249,7 @@ T::test('the challenge page: no-cache constants and headers, nonce CSP, Vary: Co
         $csp = $h['content-security-policy'][0] ?? '';
         T::ok(preg_match("/script-src 'nonce-[A-Za-z0-9+\\/=]{20,}'/", $csp) === 1 && strpos($csp, 'unsafe-inline') === false, $csp);
         T::contains('worker-src \'self\'', $csp);
-        T::contains('<meta name="generator" content="PoW Shield v2.0.0-dev">', $r['body']);
+        T::contains('<meta name="generator" content="PoW Shield v3.0.0-main">', $r['body']);
         T::contains('/wp-content/plugins/pow-shield/assets/js/solver.js', $r['body']);
         T::contains('/wp-admin/admin-ajax.php?action=pow_shield_verify', str_replace('\\/', '/', $r['body']));
     });

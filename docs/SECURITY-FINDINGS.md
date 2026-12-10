@@ -1,6 +1,6 @@
 # Security findings (audit of pow-shield-wp 1.0.3, branch `dev`)
 
-> PoW Shield for WordPress 2.0.0-dev, core library pow-shield-php 3.0.0-dev.  Findings F1-F6 of the PHP project are in `pow-shield-php/docs/SECURITY-FINDINGS.md`; this file lists what applies
+> PoW Shield for WordPress 3.0.0-main, core library pow-shield-php 3.0.0-main.  Findings F1-F7 of the PHP project are in `pow-shield-php/docs/SECURITY-FINDINGS.md`; this file lists what applies
 > to the plugin, **verified against the original code** (`main` @ `7d2d33d`) before fixing.
 
 ## Findings table

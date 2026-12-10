@@ -26,7 +26,7 @@ T::test('nginx: human flow, headers through FastCGI (CSP, no-store, Vary, Set-Co
             T::eq('no-store', $r['headers']['cdn-cache-control'][0] ?? '');
             T::eq('Cookie', $r['headers']['vary'][0] ?? '');
             T::ok(preg_match("/script-src 'nonce-[A-Za-z0-9+\\/=]{20,}'/", $r['headers']['content-security-policy'][0] ?? '') === 1, 'nonce CSP');
-            T::contains('v2.0.0-dev', $r['body']);
+            T::contains('v3.0.0-main', $r['body']);
             $nf = $c->get('/no/such/page/');
             T::eq(200, $nf['status'], 'WordPress pre-sends "HTTP/1.1 404"; the challenge must still be a 200 on a FastCGI SAPI');
             T::ok(tg_challenge($nf));

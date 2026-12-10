@@ -1,6 +1,6 @@
 # Upgrading from PoW Shield 1.x to 2.0
 
-> PoW Shield 2.0.0-dev.
+> PoW Shield 3.0.0-main.
 
 ## What happens on the first request after the update
 

@@ -1,6 +1,6 @@
 /*
  * pow-shield proof-of-work solver (same-origin Web Worker; also require()-able from Node for tests).
- * @version 3.0.0-dev
+ * @version 3.0.0-main
  *
  * Finds the smallest counter >= 1 such that SHA-256(token + "." + counter) has at least `bits`
  * leading zero bits.  This is only the *work function*: the server recomputes the hash with
